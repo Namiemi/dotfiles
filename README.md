@@ -28,7 +28,12 @@ Because the links point into this repo, editing `~/.config/...` edits the repo. 
 Extras that are not in the repo:
 - **tmux plugins:** `git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm`, then `prefix + I` inside tmux.
 - **zsh plugins** install themselves on the first shell start (`plugins.zsh`).
-- `~/.config/zsh` is set as `ZDOTDIR` by `/etc/zsh/zshenv` on Mint.
+- **zsh needs `ZDOTDIR`.** Stock Mint doesn't set it. Add this to `/etc/zsh/zshenv`:
+  ```sh
+  if [[ -d "$XDG_CONFIG_HOME/zsh" ]]; then export ZDOTDIR="$XDG_CONFIG_HOME/zsh"; fi
+  ```
+  (`XDG_CONFIG_HOME` must be set first, e.g. `export XDG_CONFIG_HOME="$HOME/.config"` just above it.)
+- **The theme script changes shared files.** `~/.local/bin/wal-polybar` (not in this repo) writes new colours into `shared/kitty/.../current-theme.conf`, `shared/starship/.../starship.toml` and `shared/btop/.../themes/pywal.theme`. Changing the wallpaper therefore shows up as a git change, and NixOS gets the palette you last committed. Commit it if you like the theme, or `git checkout` those files to throw it away.
 
 Run the installer tests with `./tests/install.test.sh`.
 
@@ -44,8 +49,17 @@ inputs.dotfiles = {
   flake = false;
 };
 
-# where home-manager is set up:
+# home-manager as a NixOS module:
 home-manager.extraSpecialArgs = { inherit (inputs) dotfiles; };
+# or standalone home-manager:
+# homeManagerConfiguration { ...; extraSpecialArgs = { inherit (inputs) dotfiles; }; }
+```
+
+Because the repo is private, fetch it **as your user** (which has the GitHub SSH key) before rebuilding. `sudo nixos-rebuild` runs as root, which has no key:
+
+```sh
+nix flake update dotfiles      # as your user, in the flake folder
+sudo nixos-rebuild switch --flake .
 ```
 
 **home.nix**:
@@ -54,7 +68,7 @@ home-manager.extraSpecialArgs = { inherit (inputs) dotfiles; };
 { config, pkgs, dotfiles, ... }:
 let s = "${dotfiles}/shared";
 in {
-  home.packages = with pkgs; [ kitty ghostty neovim tmux lazygit btop fastfetch ];
+  home.packages = with pkgs; [ kitty ghostty neovim tmux lazygit btop fastfetch gh wl-clipboard ];
 
   xdg.configFile."kitty".source         = "${s}/kitty/.config/kitty";
   xdg.configFile."ghostty".source       = "${s}/ghostty/.config/ghostty";
@@ -78,4 +92,5 @@ Watch out for:
 - **Don't also generate these files from Nix.** `programs.kitty.enable`, `programs.git.enable` and `programs.tmux.enable` each write their own config file, which clashes with the lines above. Install those apps with `home.packages` instead. `programs.starship.enable` is fine as long as `settings` is left empty.
 - **Updating:** files linked from the flake input are read-only copies. After pushing changes from Mint, run `nix flake update dotfiles` and rebuild. For live editing on NixOS, use `mkOutOfStoreSymlink` to a local clone for everything, as with nvim.
 - **ghostty** reads optional pywal colours from `/home/abhisava/.cache/wal/ghostty-colors`. If that file doesn't exist, ghostty skips it.
-- **tmux plugins:** clone tpm as on Mint.
+- **tmux plugins:** clone tpm as on Mint. tmux copies with `wl-copy` under Wayland and `xsel` under X11.
+- **git config and btop config are read-only** when linked from the flake. `git config --global ...` and btop's settings menu can't save. Switch those to `mkOutOfStoreSymlink` (like nvim) if you need to change them from NixOS.

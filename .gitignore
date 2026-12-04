@@ -8,3 +8,5 @@ mint/zsh/.config/zsh/plugins/
 *.save*
 .superpowers/
 *-bak
+__pycache__/
+*.pyc
