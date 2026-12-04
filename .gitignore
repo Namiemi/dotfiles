@@ -1,0 +1,9 @@
+*.log
+*.zwc
+.zcompdump*
+mint/zsh/.config/zsh/plugins/
+**/fish_variables
+.DS_Store
+*.bak*
+*.save*
+.superpowers/
