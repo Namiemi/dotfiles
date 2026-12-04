@@ -1,0 +1,60 @@
+# Ghostty -- main terminal (replaced kitty on 2026-11-13).
+#
+# Why Ghostty: on this Intel UHD 620, a see-through kitty or Alacritty window
+# sometimes shows a garbled copy of the screen for its first frames (8/60 and
+# 1/60 opens on battery). Ghostty measured 0/60 with real transparency, so
+# the background is see-through while text stays sharp. kitty is still
+# installed; its config is untouched apart from that fix.
+#
+# Previous template: config.ghostty.bak-ghostty-20261113
+
+# Colours come from pywal: ~/.config/wal/templates/ghostty-colors is rendered
+# to this file on every wallpaper change (see ~/.local/bin/wal-polybar).
+config-file = ?/home/abhisava/.cache/wal/ghostty-colors
+
+# --- Transparency ---------------------------------------------------------
+# One level for everything: shell, Neovim and OpenCode. Without
+# background-opacity-cells, apps that paint their own background (Neovim,
+# OpenCode) would stay solid inside a see-through frame. Blur is picom's.
+background-opacity = 0.85
+background-opacity-cells = true
+
+# --- Font -----------------------------------------------------------------
+font-family = SauceCodePro Nerd Font
+font-size = 12
+
+# --- Window ---------------------------------------------------------------
+# i3 draws the border; no GTK titlebar or decorations.
+window-decoration = none
+gtk-titlebar = false
+gtk-tabs-location = bottom
+# Small margin like kitty's, filled with the colour of the nearest cell so
+# Neovim/OpenCode don't get a frame in a different shade.
+window-padding-x = 4
+window-padding-y = 4
+window-padding-color = extend
+# i3 resizes windows all the time; the size overlay would flash on each one.
+resize-overlay = never
+confirm-close-surface = false
+
+# --- Cursor / shell -------------------------------------------------------
+cursor-style = block
+cursor-style-blink = false
+# Keep the block cursor in the shell too (kitty: shell_integration no-cursor).
+shell-integration-features = no-cursor
+mouse-hide-while-typing = false
+
+# Cursor trail like kitty's cursor_trail (shader by sahaj-b, MIT, see
+# shaders/LICENSE-cursor-shaders).
+# custom-shader = /home/abhisava/.config/ghostty/shaders/cursor_tail.glsl
+
+# --- Keys carried over from kitty -----------------------------------------
+keybind = ctrl+shift+backspace=reset_font_size
+keybind = ctrl+shift+h=new_split:down
+keybind = ctrl+shift+u=close_surface
+keybind = ctrl+shift+bracket_right=goto_split:next
+keybind = ctrl+shift+bracket_left=goto_split:previous
+keybind = ctrl+shift+t=new_tab
+keybind = ctrl+shift+w=close_tab
+keybind = ctrl+shift+right=next_tab
+keybind = ctrl+shift+left=previous_tab
