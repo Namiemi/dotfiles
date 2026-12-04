@@ -7,3 +7,4 @@ mint/zsh/.config/zsh/plugins/
 *.bak*
 *.save*
 .superpowers/
+*-bak
