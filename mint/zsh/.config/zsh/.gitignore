@@ -5,8 +5,6 @@
 # Auto-installed by plugin manager
 plugins/
 
-# Machine-local overrides
-local.zsh
 
 # macOS metadata
 .DS_Store
