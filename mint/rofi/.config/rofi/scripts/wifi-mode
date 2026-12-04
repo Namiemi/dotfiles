@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+"""Mode WiFi untuk rofi (dipanggil oleh scripts/rofi-wifi-menu).
+
+Daftar utama mengikuti aturan B: jaringan yang terhubung paling atas, lalu
+jaringan yang pernah dikoneksikan (urut sinyal), lalu sisa tempat diisi
+jaringan lain terkuat sampai total MAX_MAIN. Sisanya masuk "Lainnya".
+
+Data selalu dari cache scan NetworkManager (--rescan no, ~30 ms). Scan
+sungguhan (~10 detik) hanya jalan di latar belakang saat diminta, jadi menu
+tidak pernah menunggu.
+
+Aksi yang butuh waktu (connect, disconnect, prompt password) dijalankan di
+proses terpisah setelah menu tertutup: script mengembalikan nol baris, rofi
+keluar, lalu proses itu bekerja dan memberi kabar lewat notifikasi.
+"""
+import os
+import subprocess
+import sys
+import time
+
+MAX_MAIN = 6
+PASS_THEME = os.path.expanduser("~/.config/rofi/adi/wifi-pass.rasi")
+PASS_PROMPT = os.path.expanduser("~/.config/rofi/scripts/wifi-pass-prompt")
+LAUNCHER = os.path.expanduser("~/.config/rofi/scripts/rofi-wifi-menu")
+
+# Sesi scan (lihat rofi-wifi-menu): auto-refresh aktif selama SCAN_SECONDS
+# sejak scan dimulai; waktu mulainya ditulis launcher ke SCAN_STATE.
+SCANNING = os.environ.get("WIFI_SCANNING") == "1"
+SCAN_SECONDS = 12
+SCAN_STATE = f"/tmp/rofi-wifi-scan-{os.getuid()}"
+
+G_SCAN = "\uf002"
+G_REFRESH = "\uf021"
+G_CONNECTED = "\uf1eb"
+G_KNOWN = "\uf005"
+G_OTHER = "\u2022"
+G_MORE = "\uf141"
+G_BACK = "\uf060"
+G_POWER = "\uf011"
+G_SPIN = "\uf110"
+G_IP = "\uf0e8"
+G_GATEWAY = "\uf233"
+G_DNS = "\uf0ac"
+G_MAC = "\uf2db"
+G_SPEED = "\uf0e4"
+G_SIGNAL = "\uf012"
+G_FREQ = "\uf519"
+G_LOCK = "\uf023"
+G_UNLINK = "\uf127"
+
+
+# RETV rofi: 1 = Enter, 10 = kb-custom-1 (tick scan), 11 = kb-custom-2
+# (panah kanan, lihat rofi-wifi-menu), 12 = kb-custom-3 (panah kiri).
+RETV_RIGHT = "11"
+RETV_LEFT = "12"
+
+
+def run(*args):
+    return subprocess.run(args, capture_output=True, text=True).stdout
+
+
+def split_terse(line):
+    """Pecah satu baris `nmcli -t`; ':' dan '\\' di dalam nilai di-escape."""
+    fields, cur, i = [], [], 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and i + 1 < len(line):
+            cur.append(line[i + 1])
+            i += 2
+            continue
+        if c == ":":
+            fields.append("".join(cur))
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    fields.append("".join(cur))
+    return fields
+
+
+def wifi_enabled():
+    return run("nmcli", "-t", "-f", "WIFI", "general").strip() == "enabled"
+
+
+SIMPLE_KEY_MGMT = ("", "none", "wpa-psk", "sae", "owe")
+
+
+def known_ssids():
+    """SSID -> {"name", "ever", "simple"} untuk profil wifi tersimpan.
+
+    ever   = pernah berhasil tersambung (TIMESTAMP > 0). Hanya ini yang
+             dapat bintang dan diurutkan sebagai "dikenal".
+    simple = keamanan password biasa / terbuka (bukan WPA-Enterprise).
+
+    NM menyimpan profil walau percobaan pertama gagal -- termasuk password
+    yang salah. Profil simple yang belum pernah tersambung dianggap basi:
+    password ditanya lagi dan profilnya dibuang saat mencoba ulang. Profil
+    Enterprise (mis. eduroam: username, EAP, sertifikat) tidak pernah
+    dianggap basi atau dihapus, walau belum pernah tersambung."""
+    profiles = []
+    for f in map(split_terse, run("nmcli", "-t", "-f", "NAME,TYPE,TIMESTAMP", "connection", "show").splitlines()):
+        if len(f) >= 3 and f[1] == "802-11-wireless":
+            try:
+                ever = int(f[2]) > 0
+            except ValueError:
+                ever = False
+            profiles.append((f[0], ever))
+    known = {}
+    for name, ever in profiles:
+        vals = run("nmcli", "-g", "802-11-wireless.ssid,802-11-wireless-security.key-mgmt",
+                   "connection", "show", "id", name).splitlines() + ["", ""]
+        ssid, key_mgmt = vals[0].strip(), vals[1].strip()
+        if not ssid:
+            continue
+        info = {"name": name, "ever": ever, "simple": key_mgmt in SIMPLE_KEY_MGMT}
+        prev = known.get(ssid)
+        if prev is None or (ever and not prev["ever"]):
+            known[ssid] = info
+    return known
+
+
+def networks():
+    """Jaringan terlihat dari cache, satu entri per SSID (sinyal terkuat)."""
+    out = run("nmcli", "-t", "-f", "IN-USE,SIGNAL,SECURITY,SSID", "device", "wifi", "list", "--rescan", "no")
+    nets = {}
+    for line in out.splitlines():
+        f = split_terse(line)
+        if len(f) < 4 or not f[3]:
+            continue
+        in_use, ssid = f[0] == "*", f[3]
+        try:
+            signal = int(f[1])
+        except ValueError:
+            signal = 0
+        secured = f[2] not in ("", "--")
+        n = nets.get(ssid)
+        if n is None or signal > n["signal"]:
+            nets[ssid] = {"ssid": ssid, "signal": signal, "secured": secured,
+                          "in_use": in_use or (n is not None and n["in_use"])}
+        elif in_use:
+            n["in_use"] = True
+    return list(nets.values())
+
+
+def ordered():
+    """(utama, lainnya) menurut aturan B."""
+    known = known_ssids()
+    nets = networks()
+    for n in nets:
+        p = known.get(n["ssid"])
+        n["star"] = bool(p and p["ever"])  # pernah tersambung: bintang + di atas
+        usable = p and (p["ever"] or not p["simple"])
+        n["conn"] = p["name"] if usable else None       # pakai profil tersimpan
+        n["stale"] = p["name"] if p and not usable else None  # ganti saat coba
+    by_signal = lambda n: -n["signal"]
+    connected = [n for n in nets if n["in_use"]]
+    rest = [n for n in nets if not n["in_use"]]
+    rest_known = sorted((n for n in rest if n["star"]), key=by_signal)
+    rest_other = sorted((n for n in rest if not n["star"]), key=by_signal)
+    full = connected + rest_known + rest_other
+    return full[:MAX_MAIN], full[MAX_MAIN:]
+
+
+# --- keluaran rofi -----------------------------------------------------------
+
+def opt(key, value):
+    sys.stdout.write(f"\0{key}\x1f{value}\n")
+
+
+def row(text, info):
+    sys.stdout.write(f"{text}\0info\x1f{info}\n")
+
+
+def net_row(n):
+    glyph = G_CONNECTED if n["in_use"] else (G_KNOWN if n["star"] else G_OTHER)
+    row(f"{glyph}  {n['ssid']}", "net:" + n["ssid"].encode().hex())
+
+
+def scan_elapsed():
+    try:
+        with open(SCAN_STATE) as f:
+            return time.time() - int(f.read().strip())
+    except (OSError, ValueError):
+        return float("inf")
+
+
+def nonsel(text):
+    """Baris informasi yang tidak bisa dipilih (Enter tidak berbuat apa-apa)."""
+    sys.stdout.write(f"{text}\0nonselectable\x1ftrue\n")
+
+
+def show_scanning(tick):
+    """Tampilan selama sesi scan, seperti Orbit: daftar dikosongkan dan hanya
+    ada satu baris status. Titiknya bertambah tiap tick (~2 detik). Daftar
+    lengkap muncul saat wifi-mode membuka ulang sesi normal."""
+    view_opts("scan", tick)
+    dots = "." * (int(scan_elapsed() / 2) % 3 + 1)
+    nonsel(f"{G_SPIN}  Memindai jaringan{dots}")
+
+
+def view_opts(view, tick):
+    """Opsi rofi per tampilan. use-hot-keys selalu aktif supaya panah
+    kanan/kiri (kb-custom-2/3, ROFI_RETV 11/12) diteruskan ke script.
+    Di sesi scan ia juga meneruskan tick timeout (kb-custom-1, RETV 10);
+    keep-selection menjaga kursor tidak lompat saat daftar diperbarui."""
+    opt("no-custom", "true")
+    opt("data", view)
+    opt("use-hot-keys", "true")
+    if tick:
+        opt("keep-selection", "true")
+
+
+def show_main(message=None, tick=False):
+    if SCANNING:
+        show_scanning(tick)
+        return
+    view_opts("main", tick)
+    if not wifi_enabled():
+        opt("message", "Wi-Fi mati")
+        row(f"{G_POWER}  Nyalakan Wi-Fi", "act:wifion")
+        return
+    main, more = ordered()
+    if message:
+        opt("message", message)
+    for i, n in enumerate(main):
+        if n["in_use"]:
+            opt("active", str(i + 2))  # +2: baris Scan dan Refresh
+    row(f"{G_SCAN}  Scan", "act:scan")
+    row(f"{G_REFRESH}  Refresh", "act:refresh")
+    for n in main:
+        net_row(n)
+    if more:
+        row(f"{G_MORE}  Lainnya ({len(more)})", "act:more")
+
+
+def show_more(tick=False):
+    if SCANNING:
+        show_scanning(tick)
+        return
+    view_opts("more", tick)
+    _, more = ordered()
+    row(f"{G_BACK}  Kembali", "act:back")
+    for n in more:
+        net_row(n)
+
+
+def wifi_iface():
+    for f in map(split_terse, run("nmcli", "-t", "-f", "DEVICE,TYPE", "device").splitlines()):
+        if len(f) >= 2 and f[1] == "wifi":
+            return f[0]
+    return ""
+
+
+def show_details(n, parent="main"):
+    """Panel details jaringan yang terhubung, seperti tombol Details di Orbit."""
+    iface = wifi_iface()
+    vals = run("nmcli", "-g", "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,GENERAL.HWADDR",
+               "device", "show", iface).splitlines() + [""] * 4
+    ip = vals[0].split(" | ")[0].split("/")[0]
+    gateway = vals[1]
+    dns = ", ".join(v for v in vals[2].split(" | ") if v)
+    mac = vals[3].replace("\\:", ":")
+    rate = freq = chan = signal = security = ""
+    out = run("nmcli", "-t", "-f", "IN-USE,RATE,FREQ,CHAN,SIGNAL,SECURITY",
+              "device", "wifi", "list", "--rescan", "no")
+    for f in map(split_terse, out.splitlines()):
+        if len(f) >= 6 and f[0] == "*":
+            rate, freq, chan, signal, security = f[1], f[2], f[3], f[4], f[5]
+            break
+    fields = [
+        (G_CONNECTED, "SSID", n["ssid"]),
+        (G_IP, "IP Address", ip),
+        (G_GATEWAY, "Gateway", gateway),
+        (G_DNS, "DNS", dns),
+        (G_MAC, "MAC Address", mac),
+        (G_SPEED, "Speed", rate),
+        (G_SIGNAL, "Sinyal", f"{signal}%" if signal else ""),
+        (G_FREQ, "Frekuensi", f"{freq} (ch {chan})" if freq else ""),
+        (G_LOCK, "Keamanan", security if security not in ("", "--") else "Terbuka"),
+    ]
+    opt("no-custom", "true")
+    opt("data", f"details:{parent}")
+    opt("use-hot-keys", "true")
+    # Tanpa ini rofi mempertahankan posisi kursor dari menu sebelumnya, jadi
+    # kursor jatuh di baris info. Kembali di baris pertama + kursor dipaksa
+    # ke baris 0: Enter yang tak sengaja tidak memutus koneksi. Putuskan
+    # sengaja di paling bawah.
+    opt("keep-selection", "true")
+    opt("new-selection", "0")
+    row(f"{G_BACK}  Kembali", "act:back")
+    for glyph, label, value in fields:
+        nonsel(f"{glyph}  {label:<13}{value or '-'}")
+    row(f"{G_UNLINK}  Putuskan", "disc:" + n["ssid"].encode().hex())
+
+
+# --- aksi di latar belakang --------------------------------------------------
+
+def background(argv):
+    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def after_rofi(shell_code, *args):
+    """Jalankan shell_code setelah rofi tertutup (untuk prompt rofi baru)."""
+    wait = 'i=0; while pgrep -x rofi >/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; '
+    background(["sh", "-c", wait + shell_code, "sh", *args])
+
+
+NOTIFY = 'notify-send "WiFi" "$1"'
+
+# Potongan shell untuk jaringan yang belum dikenal ($1 = SSID, $3 = nama profil
+# basi kalau ada). NM menyimpan profil walau percobaan pertama gagal, beserta
+# password yang salah; tanpa ini jaringan itu jadi "dikenal" (bintang) dan
+# percobaan berikutnya memakai password salah tanpa bertanya lagi.
+# DROP_STALE: buang profil basi lama sebelum mencoba ulang.
+# DROP_FAILED: buang profil yang baru dibuat kalau gagal -- hanya bila
+# TIMESTAMP-nya masih 0, jadi profil yang pernah tersambung tidak tersentuh.
+DROP_STALE = '[ -n "$3" ] && nmcli connection delete id "$3" >/dev/null 2>&1; '
+DROP_FAILED = ('[ "$(nmcli -g connection.timestamp connection show id "$1" 2>/dev/null)" = "0" ] '
+               '&& nmcli connection delete id "$1" >/dev/null 2>&1; ')
+
+
+def connect(n):
+    ssid = n["ssid"]
+    if n["in_use"]:
+        after_rofi(
+            'if nmcli connection down id "$1" >/dev/null 2>&1 || '
+            'nmcli device disconnect "$(nmcli -t -f DEVICE,TYPE device | awk -F: \'$2=="wifi"{print $1;exit}\')" >/dev/null 2>&1; '
+            'then notify-send "WiFi" "Terputus dari $2"; else notify-send "WiFi" "Gagal memutus $2"; fi',
+            n["conn"] or ssid, ssid)
+    elif n["conn"]:
+        after_rofi(
+            'notify-send "WiFi" "Menyambung ke $2..."; '
+            'if nmcli connection up id "$1" >/dev/null 2>&1; '
+            'then notify-send "WiFi" "Terhubung ke $2"; else notify-send "WiFi" "Gagal menyambung ke $2"; fi',
+            n["conn"], ssid)
+    elif not n["secured"]:
+        after_rofi(
+            DROP_STALE +
+            'notify-send "WiFi" "Menyambung ke $1..."; '
+            'if nmcli device wifi connect "$1" >/dev/null 2>&1; '
+            'then notify-send "WiFi" "Terhubung ke $1"; '
+            'else ' + DROP_FAILED + 'notify-send "WiFi" "Gagal menyambung ke $1"; fi',
+            ssid, "", n["stale"] or "")
+    else:
+        # Prompt dua baris (Kembali + input), lihat scripts/wifi-pass-prompt.
+        # Gagal / Kembali = buka lagi menu WiFi, bukan keluar total.
+        after_rofi(
+            'pass=$("$2" "$1") || exec "$4"; '
+            + DROP_STALE +
+            'notify-send "WiFi" "Menyambung ke $1..."; '
+            'if nmcli device wifi connect "$1" password "$pass" >/dev/null 2>&1; '
+            'then notify-send "WiFi" "Terhubung ke $1"; '
+            'else ' + DROP_FAILED + 'notify-send "WiFi" "Gagal menyambung ke $1 (password salah?)"; fi',
+            ssid, PASS_PROMPT, n["stale"] or "", LAUNCHER)
+
+
+def find(ssid):
+    main, more = ordered()
+    for n in main + more:
+        if n["ssid"] == ssid:
+            return n
+    return None
+
+
+def relaunch(*args):
+    """Tutup rofi ini (pemanggil tidak mengeluarkan baris) lalu buka ulang."""
+    after_rofi('exec "$@"', LAUNCHER, *args)
+
+
+def current_view():
+    """(view, parent) dari ROFI_DATA. view: main/more/details."""
+    data = os.environ.get("ROFI_DATA", "") or "main"
+    if data.startswith("details"):
+        parts = data.split(":", 1)
+        parent = parts[1] if len(parts) > 1 and parts[1] in ("main", "more") else "main"
+        return "details", parent
+    if data == "more":
+        return "more", "main"
+    return "main", "main"
+
+
+def back_to(parent):
+    if parent == "more":
+        show_more()
+    else:
+        show_main()
+
+
+def enter_selected(info, view, parent):
+    """Aksi Enter (RETV 1) sesuai tampilan asal."""
+    if info == "act:scan":
+        if SCANNING:
+            show_main()  # scan sudah berjalan
+        else:
+            relaunch("--scan")
+    elif info == "act:back":
+        back_to(parent if view == "details" else "main")
+    elif info == "act:refresh":
+        show_main()
+    elif info == "act:more":
+        show_more()
+    elif info == "act:wifion":
+        subprocess.run(["nmcli", "radio", "wifi", "on"], capture_output=True)
+        relaunch("--scan")
+    elif info.startswith("net:"):
+        try:
+            n = find(bytes.fromhex(info[4:]).decode())
+        except ValueError:
+            n = None
+        if n is None:
+            show_main("Jaringan itu sudah tidak terlihat. Coba Scan.")
+            return
+        if n["in_use"]:
+            # yang terhubung: details dulu, putus lewat tombol
+            show_details(n, parent=view)
+        else:
+            connect(n)  # tanpa baris keluaran: rofi menutup
+    elif info.startswith("disc:"):
+        try:
+            n = find(bytes.fromhex(info[5:]).decode())
+        except ValueError:
+            n = None
+        if n is not None and n["in_use"]:
+            connect(n)  # cabang in_use di connect() = putuskan; rofi menutup
+        else:
+            back_to(parent if view == "details" else "main")
+    else:
+        back_to(parent if view == "details" else "main")
+
+
+def go_right(info, view, parent):
+    """Panah kanan = masuk (ala yazi): details / Lainnya / konek."""
+    if view == "details":
+        # details sudah paling dalam: tahan di sini, jangan putus koneksi
+        # tanpa sengaja. Cari jaringan asal untuk render ulang.
+        raw = os.environ.get("ROFI_INFO", "")
+        if raw.startswith("disc:"):
+            try:
+                n = find(bytes.fromhex(raw[5:]).decode())
+            except ValueError:
+                n = None
+            if n is not None:
+                show_details(n, parent=parent)
+                return
+        back_to(parent)
+        return
+    if not info:
+        back_to(parent if view == "details" else "main")
+        return
+    if view == "more" and info == "act:back":
+        show_more()  # kanan di Kembali: tetap di sini
+        return
+    enter_selected(info, view, parent)
+
+
+def go_left(info, view, parent):
+    """Panah kiri = kebalikan kanan: kembali ke atas."""
+    if view == "details":
+        back_to(parent)
+    elif view == "more":
+        show_main()
+    else:
+        show_main()  # main sudah paling atas: tetap di sini
+
+
+def main():
+    retv = os.environ.get("ROFI_RETV", "0")
+    info = os.environ.get("ROFI_INFO", "")
+    view, parent = current_view()
+    if retv == "10":
+        # Tick auto-refresh (atau Alt+1). Baris yang sedang disorot ikut
+        # dikirim rofi, tapi sengaja diabaikan: tick tidak boleh menyambung.
+        if SCANNING and scan_elapsed() >= SCAN_SECONDS:
+            relaunch()  # scan selesai: kembali ke sesi normal
+            return
+        if view == "more":
+            show_more(tick=True)
+        elif view == "details":
+            back_to(parent)
+        else:
+            show_main(tick=True)
+        return
+    if retv == RETV_RIGHT:
+        go_right(info, view, parent)
+        return
+    if retv == RETV_LEFT:
+        go_left(info, view, parent)
+        return
+    if retv != "1" or not info:
+        show_main()
+        return
+    enter_selected(info, view, parent)
+
+
+if __name__ == "__main__":
+    main()

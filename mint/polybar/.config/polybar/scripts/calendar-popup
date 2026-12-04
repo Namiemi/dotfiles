@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""
+Small month-view calendar popup for the polybar calendar module.
+
+Click the bar icon once to show it under the bar on the right, click again
+(or click away / press Escape) to dismiss it. Styled to match the bar
+palette in colors.ini.
+"""
+import os
+import signal
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gtk
+
+LOCK = f"/tmp/polybar-calendar-{os.getuid()}.pid"
+
+BG = "#121113"
+BG_ALT = "#333333"
+FG = "#c1c1c1"
+ACCENT = "#f0a35e"
+BAR_HEIGHT = 32 + 8 + 6  # bar height + offset-y + a small gap
+MARGIN_RIGHT = 8
+
+CSS = f"""
+window {{
+    background-color: {BG};
+    border: 1px solid {BG_ALT};
+    border-radius: 12px;
+}}
+calendar {{
+    background-color: {BG};
+    color: {FG};
+    padding: 6px;
+}}
+calendar:selected {{
+    background-color: {ACCENT};
+    color: {BG};
+    border-radius: 4px;
+}}
+calendar.header {{
+    background-color: {BG};
+    color: {ACCENT};
+    border-bottom: 1px solid {BG_ALT};
+}}
+calendar.button {{
+    background-color: {BG};
+    color: {ACCENT};
+}}
+calendar:indeterminate {{
+    color: #888888;
+}}
+"""
+
+
+def already_running():
+    """Toggle behaviour: a second click closes the open popup."""
+    try:
+        with open(LOCK) as f:
+            pid = int(f.read().strip())
+    except (OSError, ValueError):
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
+    return True
+
+
+def main():
+    if already_running():
+        return
+
+    with open(LOCK, "w") as f:
+        f.write(str(os.getpid()))
+
+    win = Gtk.Window(type=Gtk.WindowType.POPUP)
+    win.set_decorated(False)
+    win.set_skip_taskbar_hint(True)
+    win.set_skip_pager_hint(True)
+    win.set_keep_above(True)
+
+    provider = Gtk.CssProvider()
+    provider.load_from_data(CSS.encode())
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+
+    cal = Gtk.Calendar()
+    cal.set_display_options(
+        Gtk.CalendarDisplayOptions.SHOW_HEADING
+        | Gtk.CalendarDisplayOptions.SHOW_DAY_NAMES
+    )
+    win.add(cal)
+    win.show_all()
+
+    # Sit under the bar, aligned to the right edge of the monitor the
+    # pointer is on, so it lines up with the icon that opened it.
+    display = Gdk.Display.get_default()
+    seat = display.get_default_seat()
+    _, px, py = seat.get_pointer().get_position()
+    monitor = display.get_monitor_at_point(px, py)
+    geo = monitor.get_geometry()
+    width, _height = win.get_size()
+    x = geo.x + geo.width - width - MARGIN_RIGHT
+    win.move(x, geo.y + BAR_HEIGHT)
+
+    def quit_popup(*_args):
+        Gtk.main_quit()
+
+    win.connect("destroy", quit_popup)
+    # Escape, or any click outside the popup, dismisses it.
+    win.connect(
+        "key-press-event",
+        lambda _w, e: quit_popup() if e.keyval == Gdk.KEY_Escape else None,
+    )
+    win.connect("button-press-event", lambda _w, e: quit_popup() if e.window != win.get_window() else None)
+
+    gdk_win = win.get_window()
+    gdk_win.set_events(gdk_win.get_events() | Gdk.EventMask.BUTTON_PRESS_MASK)
+    grab = seat.grab(
+        gdk_win,
+        Gdk.SeatCapabilities.ALL_POINTING,
+        True,
+        None,
+        None,
+        None,
+        None,
+    )
+    if grab == Gdk.GrabStatus.SUCCESS:
+        win.connect("button-press-event", lambda *_a: quit_popup())
+
+    signal.signal(signal.SIGTERM, lambda *_a: quit_popup())
+
+    try:
+        Gtk.main()
+    finally:
+        seat.ungrab()
+        try:
+            os.unlink(LOCK)
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())

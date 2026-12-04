@@ -1,0 +1,55 @@
+/* Prompt password WiFi (scripts/wifi-pass-prompt): dua baris.
+ *   baris 1: tombol Kembali (button-back, bisa diklik)
+ *   baris 2: input password (inputbar)
+ * Tidak ada listview, jadi password yang diketik tidak pernah tercocokkan
+ * dengan baris lain: Enter selalu mengirim password.
+ *
+ * Fokus default di input (baris 2, disorot). Tampilan saat fokus di
+ * Kembali (baris 1) dibuat lewat -theme-str di wifi-pass-prompt. */
+@import "adi/wifi.rasi"
+
+/* listview wajib tetap ada di children (rofi 1.7.5 segfault tanpa itu),
+ * tapi dimatikan dari wifi-pass.rasi-style di bawah. */
+mainbox {
+    children:   [ "button-back", "inputbar", "listview" ];
+}
+
+listview {
+    enabled:    false;
+}
+
+mode-switcher {
+    enabled:    false;
+}
+
+button-back {
+    expand:             false;
+    content:            "  Kembali";
+    padding:            7px 10px;
+    border-radius:      8px;
+    background-color:   @alternate-background;
+    text-color:         @foreground-colour;
+    vertical-align:     0.5;
+    horizontal-align:   0.0;
+    cursor:             pointer;
+}
+
+inputbar {
+    padding:            7px 10px;
+    border-radius:      8px;
+    background-color:   var(selected-normal-background);
+    text-color:         var(selected-normal-foreground);
+    children:           [ "prompt", "textbox-prompt-colon", "entry" ];
+}
+
+prompt {
+    padding:            5px 0px;
+}
+
+textbox-prompt-colon {
+    str:                ":";
+}
+
+entry {
+    placeholder:        "Password";
+}

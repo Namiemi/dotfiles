@@ -1,0 +1,5 @@
+#!/bin/sh
+# Pending update count for the polybar updates module. Reads the APT lists
+# (refreshed daily by apt-daily), so no sudo and no mintUpdate needed.
+n=$(apt list --upgradable 2>/dev/null | grep -c upgradable)
+echo "${n:-0}"

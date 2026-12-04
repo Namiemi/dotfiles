@@ -1,0 +1,18 @@
+/* Prompt password menu WiFi: tema wifi.rasi tanpa daftar dan pil mode. */
+@import "adi/wifi.rasi"
+
+mode-switcher {
+    enabled:    false;
+}
+
+listview {
+    enabled:    false;
+}
+
+textbox-prompt-colon {
+    str:        "";
+}
+
+entry {
+    placeholder:    "Password";
+}

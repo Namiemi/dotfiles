@@ -1,0 +1,108 @@
+#!/bin/sh
+# Menu WiFi (klik kiri modul wifi polybar).
+#
+# Dua mode rofi dengan pil di bawah, seperti tombol Apps/Files/Windows di
+# launcher: WiFi (scripts/wifi-mode) dan Bluetooth (scripts/bt-mode).
+# Tampilan: ~/.config/rofi/adi/wifi.rasi (struktur launcher type-1 style-6).
+#
+# Dua jenis sesi:
+#   normal  -- tanpa auto-refresh, jadi kotak search bekerja biasa.
+#   --scan  -- scan NetworkManager dimulai, daftar diganti satu baris status
+#              di tengah tanpa sorotan (seperti Orbit), lalu rofi memanggil wifi-mode
+#              tiap 2 detik selama tidak disentuh (timeout -> kb-custom-1)
+#              supaya daftar terisi sendiri. Setelah scan selesai wifi-mode
+#              menutup sesi ini dan membuka sesi normal lagi. Auto-refresh
+#              hanya di sini karena tiap pembaruan menghapus teks search.
+# Sesi scan juga dimulai otomatis kalau cache scan basi (< 3 jaringan) dan
+# scan terakhir sudah lebih dari SCAN_GAP detik lalu -- tanpa jeda itu, di
+# tempat yang memang sepi jaringan menu akan scan terus-menerus.
+#
+# Versi sebelumnya tersimpan di rofi-wifi-menu.prev-bak.
+# Navigasi ala yazi: panah kanan = masuk, panah kiri = kembali.
+#   main:    kanan di wifi konek -> details, kanan di "Lainnya" -> menu lainnya,
+#            kanan di wifi lain -> konek (sama seperti Enter).
+#            kiri di main -> tidak ke mana-mana (sudah paling atas).
+#   lainnya: kanan -> sama seperti Enter, kiri -> kembali ke main.
+#   details: kiri / Enter di Kembali -> kembali ke asal (main/lainnya).
+#   password (dmenu): baris "Kembali" + Esc = kembali ke menu wifi.
+# Binding rofi: kb-custom-2 = Right, kb-custom-3 = Left (kb-custom-1 tetap
+# untuk tick auto-refresh sesi scan). Right/Left dibebaskan dari
+# kb-move-char-* (geser kursor search pakai Ctrl+b / Ctrl+f).
+# Lihat scripts/wifi-mode.
+#
+# Bluetooth (scripts/bt-mode) memakai tampilan dan navigasi yang sama:
+#   --bt       -- buka langsung di pil Bluetooth (klik modul bluetooth polybar).
+#   --bt-scan  -- sesi scan Bluetooth: discovery dinyalakan BT_DISCOVERY detik
+#                 di latar belakang, sisanya sama seperti --scan WiFi.
+set -u
+# Saat dibuka ulang dari sesi scan, penanda ini ikut terwarisi; sesi normal
+# harus memulai tanpa penanda (hanya cabang --scan di bawah yang memasangnya).
+unset WIFI_SCANNING BT_SCANNING
+
+pgrep -x rofi >/dev/null 2>&1 && exit 0
+
+S="$HOME/.config/rofi/scripts"
+THEME="$HOME/.config/rofi/adi/wifi.rasi"
+STATE="/tmp/rofi-wifi-scan-$(id -u)"
+SCAN_GAP=60
+
+# Nama mode = label pil (opsi -display-* tidak berlaku untuk mode script).
+WIFI="$(printf '\357\207\253') WiFi"
+BT="$(printf '\357\212\223') Bluetooth"
+MODI="$WIFI:$S/wifi-mode,$BT:$S/bt-mode"
+BT_STATE="/tmp/rofi-bt-scan-$(id -u)"
+BT_DISCOVERY=40
+
+KEYS='-kb-custom-2 Right -kb-custom-3 Left -kb-move-char-back Control+b -kb-move-char-forward Control+f'
+
+# Posisi jendela: tepat di bawah modul polybar yang diklik (WiFi atau
+# Bluetooth), dihitung dari posisi kursor oleh scripts/menu-pos. Dihitung
+# sekali saat klik lalu diekspor, jadi pembukaan ulang dari dalam menu
+# (selesai scan, prompt password, Kembali) mewarisi posisi yang sama dan
+# tidak ikut berpindah ke mana pun kursor sedang berada.
+if [ -z "${NETMENU_POS:-}" ]; then
+    NETMENU_POS=$("$S/menu-pos" 2>/dev/null)
+    [ -n "$NETMENU_POS" ] || NETMENU_POS='window { location: north east; anchor: north east; }'
+fi
+export NETMENU_POS
+
+now=$(date +%s)
+
+case "${1:-}" in
+    --bt)
+        # shellcheck disable=SC2086
+        exec rofi -show "$BT" -modi "$MODI" -theme "$THEME" -theme-str "$NETMENU_POS" $KEYS ;;
+    --bt-scan)
+        echo "$now" >"$BT_STATE"
+        rfkill unblock bluetooth >/dev/null 2>&1
+        pkill -f "bluetoothctl --timeout [0-9]* scan on" >/dev/null 2>&1
+        setsid bluetoothctl --timeout "$BT_DISCOVERY" scan on </dev/null >/dev/null 2>&1 &
+        # shellcheck disable=SC2086
+        BT_SCANNING=1 exec rofi -show "$BT" -modi "$MODI" -theme "$THEME" -theme-str "$NETMENU_POS" $KEYS \
+            -theme-str 'configuration { timeout { delay: 2; action: "kb-custom-1"; } }' \
+            -theme-str 'element selected.normal { background-color: transparent; text-color: @foreground; }' \
+            -theme-str 'element-text { horizontal-align: 0.5; }' ;;
+esac
+
+if [ "${1:-}" != "--scan" ] && [ "$(nmcli -t -f WIFI general 2>/dev/null)" = "enabled" ]; then
+    last=$(cat "$STATE" 2>/dev/null || echo 0)
+    seen=$(nmcli -t -f SSID device wifi list --rescan no 2>/dev/null | grep -c .)
+    if [ "$seen" -lt 3 ] && [ $((now - ${last:-0})) -gt "$SCAN_GAP" ]; then
+        set -- --scan
+    fi
+fi
+
+if [ "${1:-}" = "--scan" ]; then
+    echo "$now" >"$STATE"
+    nmcli device wifi rescan >/dev/null 2>&1 &
+    WIFI_SCANNING=1 exec rofi -show "$WIFI" -modi "$MODI" -theme "$THEME" -theme-str "$NETMENU_POS" \
+        -kb-custom-2 "Right" -kb-custom-3 "Left" \
+        -kb-move-char-back "Control+b" -kb-move-char-forward "Control+f" \
+        -theme-str 'configuration { timeout { delay: 2; action: "kb-custom-1"; } }' \
+        -theme-str 'element selected.normal { background-color: transparent; text-color: @foreground; }' \
+        -theme-str 'element-text { horizontal-align: 0.5; }'
+fi
+
+exec rofi -show "$WIFI" -modi "$MODI" -theme "$THEME" -theme-str "$NETMENU_POS" \
+    -kb-custom-2 "Right" -kb-custom-3 "Left" \
+    -kb-move-char-back "Control+b" -kb-move-char-forward "Control+f"

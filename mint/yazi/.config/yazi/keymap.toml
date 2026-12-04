@@ -1,0 +1,167 @@
+[[mgr.prepend_keymap]]
+on  = "<C-c>"
+run = "shell -- echo %s | xclip -i -selection clipboard -t text/uri-list"
+desc = "Copy file to system clipboard"
+
+[[mgr.prepend_keymap]]
+on   = ["e", "c"]
+run  = "shell --orphan -- /home/abhisava/.local/bin/desnap code ."
+desc = "Open current directory in VSCode"
+
+[[mgr.prepend_keymap]]
+on   = ["e", "e"]
+run  = "shell --block -- /home/abhisava/.local/bin/nvim ."
+desc = "Open current directory in Neovim"
+
+[[mgr.prepend_keymap]]
+on   = ["e", "t"]
+run  = "shell --orphan -- /home/abhisava/.local/bin/desnap thunar ."
+desc = "Open current directory in Thunar"
+
+[[mgr.prepend_keymap]]
+on   = ["e", "k"]
+run  = "shell --orphan -- /home/abhisava/.local/bin/kitty-here ."
+desc = "Open Kitty in current directory"
+
+[[mgr.prepend_keymap]]
+on = ["g", "v"]
+run = "cd /home/abhisava/Documents/VSC/"
+desc = "Go to My VSCode folder"
+
+[[mgr.prepend_keymap]]
+on = ["g", "l"]
+run = "cd ~/.local"
+desc = "Go to local"
+
+[[mgr.prepend_keymap]]
+on = ["g", "k"]
+run = "cd /home/abhisava/Documents/Kuliah/"
+desc = "Go to My Kuliah folder"
+
+[[mgr.prepend_keymap]]
+on = ["g", "p"]
+run = "cd /home/abhisava/Pictures/Wallpaper/"
+desc = "Go to My Wallpaper folder"
+
+[[mgr.prepend_keymap]]
+on = ["u", "w"]
+run = "shell -- /home/abhisava/.local/bin/set-wallpaper %h"
+desc = "Use hovered image as wallpaper"
+
+[[mgr.prepend_keymap]]
+on   = "<C-z>"
+run  = "plugin undo"
+desc = "Undo the last file operation"
+
+[[mgr.prepend_keymap]]
+on   = "<C-y>"
+run  = "plugin undo -- redo"
+desc = "Redo the last undone file operation"
+
+# Relative-number jumps (plugins/relnum.yazi): type a count, then j/k/arrows
+# to move that many rows, or gg to go to that row. Without a count these keys
+# behave exactly like yazi's defaults.
+[[mgr.prepend_keymap]]
+on   = "0"
+run  = "plugin relnum -- 0"
+desc = "Jump count digit 0"
+
+[[mgr.prepend_keymap]]
+on   = "1"
+run  = "plugin relnum -- 1"
+desc = "Jump count digit 1"
+
+[[mgr.prepend_keymap]]
+on   = "2"
+run  = "plugin relnum -- 2"
+desc = "Jump count digit 2"
+
+[[mgr.prepend_keymap]]
+on   = "3"
+run  = "plugin relnum -- 3"
+desc = "Jump count digit 3"
+
+[[mgr.prepend_keymap]]
+on   = "4"
+run  = "plugin relnum -- 4"
+desc = "Jump count digit 4"
+
+[[mgr.prepend_keymap]]
+on   = "5"
+run  = "plugin relnum -- 5"
+desc = "Jump count digit 5"
+
+[[mgr.prepend_keymap]]
+on   = "6"
+run  = "plugin relnum -- 6"
+desc = "Jump count digit 6"
+
+[[mgr.prepend_keymap]]
+on   = "7"
+run  = "plugin relnum -- 7"
+desc = "Jump count digit 7"
+
+[[mgr.prepend_keymap]]
+on   = "8"
+run  = "plugin relnum -- 8"
+desc = "Jump count digit 8"
+
+[[mgr.prepend_keymap]]
+on   = "9"
+run  = "plugin relnum -- 9"
+desc = "Jump count digit 9"
+
+[[mgr.prepend_keymap]]
+on   = "j"
+run  = "plugin relnum -- down"
+desc = "Move down (by count if typed)"
+
+[[mgr.prepend_keymap]]
+on   = "<Down>"
+run  = "plugin relnum -- down"
+desc = "Move down (by count if typed)"
+
+[[mgr.prepend_keymap]]
+on   = "k"
+run  = "plugin relnum -- up"
+desc = "Move up (by count if typed)"
+
+[[mgr.prepend_keymap]]
+on   = "<Up>"
+run  = "plugin relnum -- up"
+desc = "Move up (by count if typed)"
+
+[[mgr.prepend_keymap]]
+on   = ["g", "g"]
+run  = "plugin relnum -- top"
+desc = "Go to top, or to row <count>"
+
+[[mgr.prepend_keymap]]
+on   = "<Esc>"
+run  = "plugin relnum -- esc"
+desc = "Cancel count, or normal escape"
+
+[[mgr.prepend_keymap]]
+on   = "y"
+run  = [ "shell -- /home/abhisava/.local/bin/clip-files %s", "yank" ]
+desc = "Yank, and copy as files to the system clipboard"
+
+[[mgr.prepend_keymap]]
+on = [ "<C-c>" ]
+run = "shell 'cat {--name} | wl-copy -t text/plain'"
+desc = "Copy file content to system clipboard"   
+
+[[mgr.prepend_keymap]]
+on   = ["c", "a"]
+run  = "plugin share-zip"
+desc = "Zip for sending (skips node_modules, .git…)"
+
+[[mgr.prepend_keymap]]
+on   = ["c", "A"]
+run  = "plugin compress"
+desc = "Archive (choose name/format)"
+
+[[mgr.prepend_keymap]]
+on   = "A"
+run  = "create --dir"
+desc = "Create a directory"

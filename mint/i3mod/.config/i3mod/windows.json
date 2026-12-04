@@ -1,0 +1,15 @@
+{
+  "inner": 6,
+  "outer": 2,
+  "border": 2,
+  "autosplit": true,
+  "animations": true,
+  "anim_speed": "Faster",
+  "corner_radius": 15,
+  "blur": false,
+  "blur_strength": 1,
+  "shadow": false,
+  "anim_style": "Fly",
+  "shadow_radius": 5,
+  "anim_direction": "Bottom"
+}

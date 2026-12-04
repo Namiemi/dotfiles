@@ -1,0 +1,52 @@
+#!/bin/sh
+# Prompt password WiFi dua baris (dipanggil scripts/wifi-mode).
+#   baris 1: Kembali    baris 2: input password
+# Pemakaian: wifi-pass-prompt SSID
+#   exit 0 + password di stdout  -> sambungkan
+#   exit 1                       -> kembali ke menu WiFi
+#
+# Fokus seperti yazi, pindah dengan panah atas/bawah:
+#   fokus input   : kiri/kanan = geser kursor biasa, Enter = sambung,
+#                   atas = pindah fokus ke Kembali.
+#   fokus Kembali : kiri / Enter = kembali, kanan / bawah = ke input.
+# Klik tombol Kembali dan Esc selalu kembali. Teks yang sudah diketik
+# dibawa saat fokus berpindah (lewat -filter).
+set -u
+
+SSID="${1:-}"
+THEME="$HOME/.config/rofi/adi/wifi-pass-back.rasi"
+# Posisi jendela diwarisi dari rofi-wifi-menu (di bawah modul yang diklik).
+POS="${NETMENU_POS:-}"
+[ -n "$POS" ] || POS='window { location: north east; anchor: north east; }'
+
+# Tampilan saat fokus di Kembali: sorotan pindah ke baris 1.
+BACK_FOCUS='button-back { background-color: var(selected-normal-background); text-color: var(selected-normal-foreground); }
+inputbar { background-color: var(alternate-background); text-color: var(foreground-colour); }'
+
+pass=""
+focus=input
+while :; do
+    if [ "$focus" = input ]; then
+        # kb-custom-1 = Up (fokus ke Kembali), kb-custom-3 = klik tombol.
+        out=$(rofi -dmenu -password -p "$SSID" -filter "$pass" -theme "$THEME" \
+            -theme-str "$POS" -kb-row-up "Control+p" -kb-custom-1 "Up" </dev/null)
+    else
+        # kb-custom-1 = Left (kembali), kb-custom-2 = Right/Down (ke input).
+        # Left/Right/Down dilepas dari geser kursor / baris.
+        out=$(rofi -dmenu -password -p "$SSID" -filter "$pass" -theme "$THEME" \
+            -theme-str "$BACK_FOCUS" -theme-str "$POS" \
+            -kb-move-char-back "Control+b" -kb-move-char-forward "Control+f" \
+            -kb-row-down "Control+n" \
+            -kb-custom-1 "Left" -kb-custom-2 "Right,Down" </dev/null)
+    fi
+    ret=$?
+    case "$focus:$ret" in
+        input:0)
+            [ -n "$out" ] || exit 1
+            printf '%s\n' "$out"
+            exit 0 ;;
+        input:10) pass="$out"; focus=back ;;
+        back:11)  pass="$out"; focus=input ;;
+        *) exit 1 ;;  # Esc, klik Kembali, Enter/kiri di Kembali
+    esac
+done

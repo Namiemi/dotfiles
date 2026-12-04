@@ -1,0 +1,63 @@
+#!/bin/sh
+# Rofi WiFi menu for NetworkManager (Mint/XFCE). Click the polybar wifi
+# module to pick a network, disconnect, toggle Wi-Fi, or open the full
+# connection editor. Needs: rofi, nmcli, notify-send.
+set -u
+
+menu() { rofi -dmenu -i -p "WiFi" "$@"; }
+notify() { notify-send "WiFi" "$1"; }
+
+current() {
+    nmcli -t -f NAME,TYPE connection show --active 2>/dev/null |
+        awk -F: '$2 == "802-11-wireless" { print $1; exit }'
+}
+
+SSID_NOW=$(current)
+
+pick_network() {
+    # Strongest BSSID per SSID only; skip blank (hidden) rows.
+    nmcli -t -f SSID,SIGNAL dev wifi list --rescan yes 2>/dev/null |
+        awk -F: 'NF && $1 != "" && !seen[$1]++ { printf "%s (%s%%)\n", $1, $2 }'
+}
+
+choice=$({
+    [ -n "${SSID_NOW:-}" ] && printf 'Disconnect from %s\n' "$SSID_NOW"
+    pick_network
+    printf 'Edit connections\nToggle Wi-Fi\n'
+} | menu) || exit 0
+[ -z "${choice:-}" ] && exit 0
+
+case "$choice" in
+    Disconnect*)
+        if nmcli connection down "$SSID_NOW" >/dev/null 2>&1; then
+            notify "Disconnected from $SSID_NOW"
+        else
+            notify "Failed to disconnect"
+        fi
+        ;;
+    "Edit connections")
+        nm-connection-editor &
+        ;;
+    "Toggle Wi-Fi")
+        if [ "$(nmcli -t -f WIFI g 2>/dev/null)" = "enabled" ]; then
+            nmcli radio wifi off && notify "Wi-Fi off"
+        else
+            nmcli radio wifi on && notify "Wi-Fi on"
+        fi
+        ;;
+    *)
+        ssid=${choice% (*}
+        # Saved connection? Just bring it up, no password needed.
+        if nmcli -t -f NAME connection show 2>/dev/null | grep -qxF "$ssid"; then
+            nmcli connection up "$ssid" >/dev/null 2>&1 &&
+                notify "Connected to $ssid" ||
+                notify "Failed to connect to $ssid"
+        else
+            pass=$(printf '' | menu -password -p "Password for $ssid") || exit 0
+            [ -z "${pass:-}" ] && exit 0
+            nmcli dev wifi connect "$ssid" password "$pass" >/dev/null 2>&1 &&
+                notify "Connected to $ssid" ||
+                notify "Failed to connect to $ssid"
+        fi
+        ;;
+esac

@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Cetak -theme-str rofi yang menaruh menu WiFi/Bluetooth tepat di bawah
+modul polybar yang diklik (dipakai scripts/rofi-wifi-menu).
+
+Polybar tidak memberi tahu posisi modul, jadi posisi kursor saat klik yang
+dipakai: jendela dipusatkan di X kursor, lalu dijepit supaya tetap MARGIN
+px dari tepi layar. Tinggi (y-offset 48px, tepat di bawah bar) tetap dari
+adi/wifi.rasi. Tanpa display / gagal membaca kursor: tidak mencetak apa-apa,
+jadi tema bawaan (pojok kanan atas) yang dipakai.
+
+Dibaca lewat Xlib langsung (ctypes) karena xdotool tidak terpasang.
+"""
+import ctypes as C
+
+WIDTH = 440   # samakan dengan window.width di adi/wifi.rasi
+MARGIN = 8
+
+
+def pointer_and_screen():
+    x11 = C.cdll.LoadLibrary("libX11.so.6")
+    x11.XOpenDisplay.restype = C.c_void_p
+    dpy = x11.XOpenDisplay(None)
+    if not dpy:
+        return None
+    dpy = C.c_void_p(dpy)
+    root = C.c_ulong(x11.XDefaultRootWindow(dpy))
+    screen_w = x11.XDisplayWidth(dpy, x11.XDefaultScreen(dpy))
+    r, c = C.c_ulong(), C.c_ulong()
+    rx, ry, wx, wy, mask = C.c_int(), C.c_int(), C.c_int(), C.c_int(), C.c_uint()
+    ok = x11.XQueryPointer(dpy, root, C.byref(r), C.byref(c), C.byref(rx), C.byref(ry),
+                           C.byref(wx), C.byref(wy), C.byref(mask))
+    x11.XCloseDisplay(dpy)
+    return (rx.value, screen_w) if ok else None
+
+
+def main():
+    try:
+        got = pointer_and_screen()
+    except OSError:
+        got = None
+    if not got:
+        return
+    px, screen_w = got
+    left = px - WIDTH // 2
+    left = max(MARGIN, min(left, screen_w - MARGIN - WIDTH))
+    print(f"window {{ location: north west; anchor: north west; x-offset: {left}px; }}")
+
+
+if __name__ == "__main__":
+    main()

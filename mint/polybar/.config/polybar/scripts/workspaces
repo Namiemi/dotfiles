@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""
+Workspace pills for [module/workspaces], under i3 and under XFCE.
+
+internal/xworkspaces shows only what the window manager advertises. XFCE
+advertises a fixed set (6), but i3 creates and destroys workspaces on the
+fly, so the bar shrank to whatever happened to be open. This always shows
+1..MIN_WORKSPACES, plus any higher workspace that currently exists, in the
+same states and colours as the old module:
+
+    active    colors.primary
+    occupied  colors.foreground
+    empty     colors.disabled
+    urgent    colors.background on colors.alert
+
+i3:   event driven through `i3-msg -t subscribe`. A workspace that exists
+      and is not focused always has windows (i3 removes empty ones), so
+      get_workspaces alone is enough to tell occupied from empty.
+XFCE: event driven through `xprop -root -spy`; occupancy from `wmctrl -l`.
+
+Colours are read from ../colors.ini (rewritten by wal-polybar, which also
+restarts polybar), because polybar does not expand ${colors.*} inside exec.
+
+Usage:
+    workspaces                 print the pills forever (tail = true)
+    workspaces scroll up|down  previous / next workspace
+    workspaces move up|down    same, taking the focused window along (i3)
+
+Both wrap around 1..6 like XFCE (Super+Alt+h/l in the i3 config).
+"""
+
+import configparser
+import json
+import os
+import subprocess
+import sys
+
+MIN_WORKSPACES = 9
+WS_STEP = os.path.expanduser("~/.local/bin/i3-ws-step")
+# Half the pixel gap between two workspace numbers.
+NUMBER_GAP = 5
+# Pixels between the pill's rounded ends and the first/last number.
+EDGE_GAP = 8
+COLORS_INI = os.path.join(
+    os.path.dirname(os.path.realpath(__file__)), "..", "colors.ini"
+)
+
+
+def is_i3():
+    return (
+        subprocess.run(
+            ["pgrep", "-u", str(os.getuid()), "-x", "i3"], stdout=subprocess.DEVNULL
+        ).returncode
+        == 0
+    )
+
+
+def load_colors():
+    cp = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";",))
+    defaults = {
+        "primary": "#f97382",
+        "foreground": "#c0c1c2",
+        "disabled": "#929fb1",
+        "alert": "#ff6d86",
+        "background": "#05080c",
+    }
+    try:
+        cp.read(COLORS_INI)
+        return {k: cp.get("colors", k, fallback=v).strip() for k, v in defaults.items()}
+    except configparser.Error:
+        return defaults
+
+
+def render(states, click):
+    """states: list of (number, state); click: number -> shell command."""
+    c = load_colors()
+    out = []
+    # Pixel gaps (%{O}) between numbers instead of a full space either side
+    # of each, which made the pill twice as wide as its contents. The ends
+    # get EDGE_GAP, drawn here: polybar leaves a custom/script module's
+    # right-hand format-padding unpainted, which showed as a strip of bar
+    # background before the cap.
+    gap = ""
+    for num, state in states:
+        if state == "urgent":
+            text = f"%{{B{c['alert']}}}%{{F{c['background']}}}{gap}{num}{gap}%{{F-}}%{{B{c['background']}}}"
+        else:
+            fg = {
+                "active": c["primary"],
+                "occupied": c["foreground"],
+                "empty": c["disabled"],
+            }[state]
+            # Active number in the bold font (font-2 in fonts.ini, so %{T3}).
+            # JetBrains Mono's bold has the same width, so nothing shifts.
+            label = f"%{{T3}}{num}%{{T-}}" if state == "active" else str(num)
+            text = f"%{{F{fg}}}{gap}{label}{gap}%{{F-}}"
+        out.append(f"%{{A1:{click(num)}:}}{text}%{{A}}")
+    edge = f"%{{O{EDGE_GAP}}}"
+    print(edge + f"%{{O{NUMBER_GAP * 2}}}".join(out) + edge, flush=True)
+
+
+# --- i3 ---------------------------------------------------------------------
+
+
+def i3_workspaces():
+    raw = subprocess.check_output(["i3-msg", "-t", "get_workspaces"])
+    return json.loads(raw)
+
+
+def i3_states():
+    existing = {}
+    for ws in i3_workspaces():
+        if ws.get("num", -1) < 1:
+            continue
+        if ws["urgent"]:
+            state = "urgent"
+        elif ws["focused"]:
+            state = "active"
+        else:
+            state = "occupied"
+        existing[ws["num"]] = state
+    top = max([MIN_WORKSPACES, *existing])
+    return [(n, existing.get(n, "empty")) for n in range(1, top + 1)]
+
+
+def i3_loop():
+    # Through i3-ws-step so the switch gets the sideways slide (i3-ws-slide).
+    click = lambda n: f"{WS_STEP} go {n}"
+    render(i3_states(), click)
+    proc = subprocess.Popen(
+        ["i3-msg", "-t", "subscribe", "-m", '["workspace"]'],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    for _ in proc.stdout:
+        render(i3_states(), click)
+
+
+# --- XFCE / any EWMH window manager ---------------------------------------
+
+
+def xprop_cardinal(name):
+    out = subprocess.run(
+        ["xprop", "-root", name], capture_output=True, text=True
+    ).stdout
+    try:
+        return int(out.rsplit("=", 1)[1].split(",")[0])
+    except (IndexError, ValueError):
+        return 0
+
+
+def ewmh_states():
+    count = max(xprop_cardinal("_NET_NUMBER_OF_DESKTOPS"), 1)
+    current = xprop_cardinal("_NET_CURRENT_DESKTOP")
+    occupied = set()
+    for line in subprocess.run(
+        ["wmctrl", "-l"], capture_output=True, text=True
+    ).stdout.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) >= 2 and parts[1].lstrip("-").isdigit() and int(parts[1]) >= 0:
+            occupied.add(int(parts[1]))
+    return [
+        (i + 1, "active" if i == current else "occupied" if i in occupied else "empty")
+        for i in range(count)
+    ]
+
+
+def ewmh_loop():
+    click = lambda n: f"wmctrl -s {n - 1}"
+    render(ewmh_states(), click)
+    proc = subprocess.Popen(
+        [
+            "xprop",
+            "-root",
+            "-spy",
+            "_NET_CURRENT_DESKTOP",
+            "_NET_NUMBER_OF_DESKTOPS",
+            "_NET_CLIENT_LIST",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    for _ in proc.stdout:
+        render(ewmh_states(), click)
+
+
+# --- scroll -------------------------------------------------------------------
+
+
+def scroll(direction, move=False):
+    step = -1 if direction == "up" else 1
+    if is_i3():
+        # Same steps (1..MIN_WORKSPACES plus any higher, wrapping), done by
+        # i3-ws-step so the switch gets the sideways slide.
+        subprocess.run([WS_STEP, "move" if move else "scroll", direction])
+    else:
+        count = max(xprop_cardinal("_NET_NUMBER_OF_DESKTOPS"), 1)
+        target = (xprop_cardinal("_NET_CURRENT_DESKTOP") + step) % count
+        subprocess.run(["wmctrl", "-s", str(target)])
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] in ("scroll", "move"):
+        scroll(sys.argv[2], move=sys.argv[1] == "move")
+        return
+    (i3_loop if is_i3() else ewmh_loop)()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, BrokenPipeError):
+        pass

@@ -1,0 +1,298 @@
+# i3 config -- abhisava
+# Cheat sheet: ~/.config/i3/KEYBINDINGS.md
+#
+# Super = $mod. Navigation follows Neovim: h j k l.
+# Colours come from pywal through X resources (wal-polybar merges
+# ~/.cache/wal/colors.Xresources and reloads i3 on every wallpaper change).
+
+set $mod Mod4
+set $alt Mod1
+
+set $term kitty -1
+set $browser firefox
+set $bin ~/.local/bin
+# Every workspace switch key goes through this, so i3-ws-slide can tag the
+# windows first and picom slides the workspaces sideways (see i3-ws-step).
+set $wsstep ~/.local/bin/i3-ws-step
+set $pb ~/.config/polybar/scripts
+set $conf ~/.config
+
+font pango:JetBrainsMono Nerd Font Propo 10
+
+# --- Look ------------------------------------------------------------------
+
+set_from_resource $bg     i3wm.color0  #05080c
+set_from_resource $fg     i3wm.color7  #c0c1c2
+set_from_resource $accent i3wm.color4  #f97382
+set_from_resource $alert  i3wm.color1  #ff6d86
+set_from_resource $muted  i3wm.color8  #929fb1
+
+# class                 border   bg       text  indicator child_border
+client.focused          $accent  $accent  $bg   $accent   $accent
+client.focused_inactive $muted   $bg      $fg   $muted    $bg
+client.unfocused        $bg      $bg      $muted $bg      $bg
+client.urgent           $alert   $alert   $bg   $alert    $alert
+client.placeholder      $bg      $bg      $fg   $bg       $bg
+client.background       $bg
+
+default_border pixel 2
+default_floating_border pixel 2
+hide_edge_borders none
+
+gaps inner 8
+gaps outer 2
+# polybar's main bar is override-redirect under i3 and spans y=8..40, so i3
+# does not reserve room for it: keep 10px clear below it, like the sides.
+gaps top 42
+
+focus_follows_mouse no
+mouse_warping none
+focus_on_window_activation focus
+workspace_auto_back_and_forth yes
+floating_modifier $mod
+tiling_drag modifier titlebar
+
+# --- Apps ------------------------------------------------------------------
+
+bindsym $mod+Return   exec --no-startup-id $term
+bindsym Ctrl+$alt+t   exec --no-startup-id $term
+bindsym $mod+space    exec --no-startup-id ~/.config/rofi/scripts/rofi-toggle
+bindsym $mod+d        exec --no-startup-id ~/.config/rofi/scripts/rofi-toggle
+# Theme changer: Wallpaper / Theme tabs (also the palette pill on polybar)
+bindsym $mod+Shift+t  exec --no-startup-id ~/.local/bin/wal-picker
+bindsym $mod+e        exec --no-startup-id $term --class yazi -e ~/.local/bin/yazi-term
+bindsym $mod+Shift+e  exec --no-startup-id thunar
+bindsym Ctrl+$alt+f   exec --no-startup-id thunar
+bindsym $mod+r        exec --no-startup-id catfish
+bindsym $mod+i        exec --no-startup-id ~/.local/bin/i3mod
+bindsym $mod+p        exec --no-startup-id xfce4-display-settings --minimal
+bindsym XF86Display   exec --no-startup-id xfce4-display-settings --minimal
+bindsym Ctrl+Shift+Escape exec --no-startup-id xfce4-taskmanager
+bindsym $mod+Shift+p exec --no-startup-id ~/.config/polybar/launch.sh
+# xfsettingsd also replays the XFCE keyboard shortcuts. Where i3 binds the
+# same key, i3 wins. Super alone is removed before xfsettingsd starts (see
+# Autostart); Ctrl+Escape and Alt+Super+s are wrapped in
+# ~/.local/bin/xfce-only in xfconf so they stay silent here.
+
+# Super+b always opens a NEW Firefox window on this workspace (same Firefox
+# instance, so profile/cookies/extensions are shared).
+# Super+Ctrl+b pulls the running Firefox onto this workspace (opens it if not
+# running); Super+Shift+b jumps to wherever Firefox is instead.
+bindsym $mod+b       exec --no-startup-id $browser --new-window
+bindsym $mod+Ctrl+b  exec --no-startup-id $bin/i3-summon '^firefox$' $browser
+bindsym $mod+Shift+b exec --no-startup-id sh -c 'wmctrl -xa firefox || exec $browser'
+# Jump to a terminal (opens one if none is running).
+bindsym $mod+n exec --no-startup-id sh -c 'wmctrl -xa kitty || exec $term'
+
+# Screenshots and OCR
+bindsym Print            exec --no-startup-id flameshot full
+bindsym Shift+Print      exec --no-startup-id flameshot gui
+bindsym $alt+Print       exec --no-startup-id flameshot screen
+bindsym $mod+Shift+s     exec --no-startup-id flameshot gui
+bindsym $mod+Shift+a     exec --no-startup-id $bin/ocr-code
+bindsym $mod+Shift+d     exec --no-startup-id $bin/ocr-tools
+
+# Media keys (brightness and lid are handled by xfce4-power-manager)
+bindsym XF86AudioRaiseVolume exec --no-startup-id $pb/volume up
+bindsym XF86AudioLowerVolume exec --no-startup-id $pb/volume down
+bindsym XF86AudioMute        exec --no-startup-id $pb/volume mute
+bindsym XF86AudioPlay        exec --no-startup-id playerctl play-pause
+bindsym XF86AudioNext        exec --no-startup-id playerctl next
+bindsym XF86AudioPrev        exec --no-startup-id playerctl previous
+
+# --- Windows ---------------------------------------------------------------
+
+bindsym $mod+q kill
+bindsym $alt+F4 exec --no-startup-id $bin/altf4-smart
+
+bindsym $mod+h focus left
+bindsym $mod+j focus down
+bindsym $mod+k focus up
+bindsym $mod+l focus right
+bindsym $mod+Left  focus left
+bindsym $mod+Down  focus down
+bindsym $mod+Up    focus up
+bindsym $mod+Right focus right
+
+bindsym $mod+Shift+h move left
+bindsym $mod+Shift+j move down
+bindsym $mod+Shift+k move up
+bindsym $mod+Shift+l move right
+bindsym $mod+Shift+Left  move left
+bindsym $mod+Shift+Down  move down
+bindsym $mod+Shift+Up    move up
+bindsym $mod+Shift+Right move right
+
+# Layout keys go through i3-layout-notify, which runs the command and shows
+# a notification with the resulting state (layout, ON/OFF).
+# Full path on purpose: i3 does not expand a variable inside another one.
+set $lay ~/.local/bin/i3-layout-notify
+
+# Next window opens to the right (v = vertical line) or below (g).
+bindsym $mod+v exec --no-startup-id $lay split-h
+bindsym $mod+g exec --no-startup-id $lay split-v
+
+bindsym $mod+f exec --no-startup-id $lay fullscreen
+bindsym $mod+w exec --no-startup-id $lay tabbed
+bindsym $mod+s exec --no-startup-id $lay stacking
+bindsym $mod+x exec --no-startup-id $lay toggle
+# Auto split (dwindle-like): next window opens along the focused window's
+# long side, so splits alternate by themselves. Super+v / Super+g still
+# override it for the very next window.
+bindsym $mod+Shift+x exec --no-startup-id $bin/i3-autotiling toggle
+
+bindsym $mod+Shift+space exec --no-startup-id $lay floating
+bindsym $mod+t exec --no-startup-id $lay focus-mode
+bindsym $mod+a exec --no-startup-id $lay focus-parent
+bindsym $mod+Tab exec --no-startup-id $wsstep back
+
+bindsym $mod+minus scratchpad show
+bindsym $mod+Shift+minus move scratchpad
+
+mode "resize" {
+    # Keys move the divider in their direction, whichever side the window is on.
+    bindsym h exec --no-startup-id ~/.local/bin/i3-resize-toward left
+    bindsym j exec --no-startup-id ~/.local/bin/i3-resize-toward down
+    bindsym k exec --no-startup-id ~/.local/bin/i3-resize-toward up
+    bindsym l exec --no-startup-id ~/.local/bin/i3-resize-toward right
+    bindsym Left  exec --no-startup-id ~/.local/bin/i3-resize-toward left
+    bindsym Down  exec --no-startup-id ~/.local/bin/i3-resize-toward down
+    bindsym Up    exec --no-startup-id ~/.local/bin/i3-resize-toward up
+    bindsym Right exec --no-startup-id ~/.local/bin/i3-resize-toward right
+    bindsym equal exec --no-startup-id i3-msg -q 'resize set 50 ppt'
+    bindsym Return mode "default"; exec --no-startup-id $lay resize-exit
+    bindsym Escape mode "default"; exec --no-startup-id $lay resize-exit
+    bindsym $mod+z mode "default"; exec --no-startup-id $lay resize-exit
+}
+bindsym $mod+z exec --no-startup-id $lay resize
+
+# --- Workspaces ------------------------------------------------------------
+
+set $ws1 "1"
+set $ws2 "2"
+set $ws3 "3"
+set $ws4 "4"
+set $ws5 "5"
+set $ws6 "6"
+set $ws7 "7"
+set $ws8 "8"
+set $ws9 "9"
+set $ws10 "10"
+
+bindsym $mod+1 exec --no-startup-id $wsstep go $ws1
+bindsym $mod+2 exec --no-startup-id $wsstep go $ws2
+bindsym $mod+3 exec --no-startup-id $wsstep go $ws3
+bindsym $mod+4 exec --no-startup-id $wsstep go $ws4
+bindsym $mod+5 exec --no-startup-id $wsstep go $ws5
+bindsym $mod+6 exec --no-startup-id $wsstep go $ws6
+bindsym $mod+7 exec --no-startup-id $wsstep go $ws7
+bindsym $mod+8 exec --no-startup-id $wsstep go $ws8
+bindsym $mod+9 exec --no-startup-id $wsstep go $ws9
+bindsym $mod+0 exec --no-startup-id $wsstep go $ws10
+
+bindsym $mod+Shift+1 exec --no-startup-id $wsstep take $ws1
+bindsym $mod+Shift+2 exec --no-startup-id $wsstep take $ws2
+bindsym $mod+Shift+3 exec --no-startup-id $wsstep take $ws3
+bindsym $mod+Shift+4 exec --no-startup-id $wsstep take $ws4
+bindsym $mod+Shift+5 exec --no-startup-id $wsstep take $ws5
+bindsym $mod+Shift+6 exec --no-startup-id $wsstep take $ws6
+bindsym $mod+Shift+7 exec --no-startup-id $wsstep take $ws7
+bindsym $mod+Shift+8 exec --no-startup-id $wsstep take $ws8
+bindsym $mod+Shift+9 exec --no-startup-id $wsstep take $ws9
+bindsym $mod+Shift+0 exec --no-startup-id $wsstep take $ws10
+
+# XFCE-style: step through 1..6 (empty ones included) and wrap around.
+# i3's own "workspace prev/next" would skip the empty ones.
+# keyd turns Alt+hjkl into arrows; /etc/keyd/default.conf has a [meta+alt]
+# layer so Super+Alt+hjkl reaches i3 unchanged.
+# A small shell script: the Python one in polybar took ~0.1 s per press on battery.
+bindsym Ctrl+$mod+h               exec --no-startup-id $wsstep scroll up
+bindsym Ctrl+$mod+l               exec --no-startup-id $wsstep scroll down
+bindsym Ctrl+$alt+Left            exec --no-startup-id $wsstep scroll up
+bindsym Ctrl+$alt+Right           exec --no-startup-id $wsstep scroll down
+bindsym Ctrl+$mod+Left            exec --no-startup-id $wsstep move up
+bindsym Ctrl+$mod+Right           exec --no-startup-id $wsstep move down
+
+# --- Session ---------------------------------------------------------------
+
+bindsym $mod+Shift+c reload
+bindsym $mod+Shift+r restart
+bindsym $mod+delete exec --no-startup-id $conf/rofi/adi/powermenus/type-3/powermenu.sh
+
+# bindsym $mod+Escape  exec --no-startup-id $bin/session-action lock
+
+# --- Window rules ----------------------------------------------------------
+
+# kitty (hide_window_decorations) and Brave ask for no decorations, which i3
+# honours by dropping the border too; force it back so focus stays visible.
+for_window [all] border pixel 2
+for_window [window_role="pop-up"]       floating enable
+# Web apps (Brave --app, from Mint's WebApp Manager) carry role "pop-up" too,
+# but should tile like normal windows. With Brave already running they keep
+# class Brave-browser and get the site as instance (e.g. gmail.com); real
+# page pop-ups keep instance brave-browser and still float. If Brave was not
+# running, the --class=WebApp-* from the .desktop file is used instead.
+# Normal browsing uses Firefox ($browser); Brave is only for web apps.
+for_window [class="^Brave-browser$" window_role="^pop-up$" instance="^(?!brave-browser$)"] floating disable
+for_window [class="^WebApp-"]           floating disable
+for_window [window_role="dialog"]       floating enable
+for_window [window_type="dialog"]       floating enable
+for_window [window_type="utility"]      floating enable
+for_window [class="(?i)pavucontrol"]    floating enable, resize set 800 500, move position center
+for_window [class="(?i)blueman-manager"] floating enable, resize set 700 450, move position center
+for_window [class="(?i)nm-connection-editor"] floating enable
+for_window [class="(?i)xfce4-display-settings"] floating enable
+for_window [class="(?i)xfce4-taskmanager"] floating enable, resize set 900 600, move position center
+for_window [class="(?i)catfish"]        floating enable, resize set 900 600, move position center
+for_window [class="(?i)gpick"]          floating enable
+for_window [class="(?i)flameshot"]      floating enable, border none
+for_window [class="(?i)ocr-tools"]      floating enable, move position center
+for_window [title="CollectorMainWindow"] floating enable, sticky enable, resize set 410 350, move position 1502 50
+for_window [class="^Emulator$" title="^Android Emulator"] floating disable, border none, move right, move right, resize set width 530 px
+for_window [class="^scrcpy$"] floating disable, border none
+
+# --- Autostart -------------------------------------------------------------
+# XFCE's ~/.config/autostart is not read here on purpose: it contains
+# xfce-autostart-wm, which would start xfwm4 on top of i3.
+
+# Settings daemons borrowed from XFCE: GTK theme, fonts, cursor, keyboard,
+# touchpad (xfsettingsd); brightness keys, lid, battery (power manager).
+# The XFCE "Super alone" shortcut must go first: while xfsettingsd holds it,
+# it grabs the keyboard on every Super press and no $mod binding reaches i3.
+exec --no-startup-id sh -c '$bin/xfce-super-key off; exec xfsettingsd'
+exec --no-startup-id xfce4-power-manager
+exec --no-startup-id /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1
+exec --no-startup-id sh -c 'systemctl --user start xfce4-notifyd.service 2>/dev/null || exec /usr/lib/x86_64-linux-gnu/xfce4/notifyd/xfce4-notifyd'
+exec --no-startup-id light-locker
+exec --no-startup-id xdg-user-dirs-update
+exec --no-startup-id /usr/bin/snap userd --autostart
+exec --no-startup-id ~/.local/bin/clipmint daemon
+exec --no-startup-id ~/.local/bin/emojimint daemon
+exec --no-startup-id /usr/libexec/geoclue-2.0/demos/agent
+
+# Colours from the last pywal run and the last wallpaper set-wallpaper put
+# on screen (~/.cache/current-wallpaper; pywal's own ~/.cache/wal/wal goes
+# stale while a wal-theme color theme is active), then re-read this file so
+# set_from_resource sees them. (exec does not re-run on reload: no loop.)
+exec --no-startup-id sh -c 'xrdb -merge ~/.cache/wal/colors.Xresources; w=$(cat ~/.cache/current-wallpaper 2>/dev/null); [ -f "$w" ] || w=$(cat ~/.cache/wal/wal); feh --no-fehbg --bg-fill "$w"; i3-msg -q reload'
+
+exec --no-startup-id setxkbmap -layout us -option "" -option caps:escape
+exec --no-startup-id $bin/touchpad-noaccel.sh
+exec --no-startup-id ~/.local/bin/i3-swipe
+exec --no-startup-id ~/.local/bin/i3-ws-slide
+exec --no-startup-id $bin/picom-supervise
+exec --no-startup-id $bin/i3-autotiling
+exec --no-startup-id ~/.config/polybar/launch.sh
+exec --no-startup-id blueman-applet
+exec --no-startup-id /usr/bin/flameshot
+exec --no-startup-id sh -c 'sleep 2; exec $bin/collector-place.sh'
+
+# Clipboard history panel (clipmint)
+bindsym $alt+p exec --no-startup-id ~/.local/bin/clipmint toggle
+
+# Emoji picker (emojimint)
+bindsym $mod+period exec --no-startup-id ~/.local/bin/emojimint toggle
+
+# i3mod settings (Settings app > Windows). Must stay last.
+# Use the app's Reset to undo; delete this line before deleting /home/abhisava/.config/i3/gui.conf.
+include /home/abhisava/.config/i3/gui.conf

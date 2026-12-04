@@ -1,0 +1,22 @@
+#!/bin/sh
+# Open Update Manager, then fully quit it when its window closes.
+# Mint hides the manager to the tray on window-close by design
+# (close_window -> hide_window), so without this the shield icon lingers
+# in the bar forever. This mirrors tray-menu Quit once the window is gone.
+set -u
+TITLE="Update Manager"
+have_window() { wmctrl -l 2>/dev/null | grep -qi "$TITLE"; }
+
+mintupdate &
+# Wait for the window to appear (bail if the app dies first).
+seen=""
+for _ in $(seq 1 50); do
+    sleep 0.5
+    if have_window; then seen=1; break; fi
+    pgrep -x mintUpdate >/dev/null 2>&1 || exit 0
+done
+[ -z "$seen" ] && exit 0
+# Wait for the user to close the window, then quit the tray resident too.
+while have_window; do sleep 2; done
+sleep 1
+have_window || pkill -x mintUpdate

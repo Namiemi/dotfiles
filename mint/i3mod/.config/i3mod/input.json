@@ -1,0 +1,28 @@
+{
+  "Elan Touchpad": {
+    "speed": 0.86,
+    "accel": false,
+    "natural": true,
+    "left_handed": false,
+    "enabled": true,
+    "tap": true,
+    "tap_drag": true,
+    "dwt": true,
+    "click": "fingers",
+    "scroll": "twofinger",
+    "scroll_distance": 40
+  },
+  "Logitech Wireless Receiver Mouse": {
+    "speed": 0.3,
+    "accel": false,
+    "natural": false,
+    "left_handed": false,
+    "enabled": true,
+    "tap": null,
+    "tap_drag": null,
+    "dwt": null,
+    "click": null,
+    "scroll": null,
+    "scroll_distance": null
+  }
+}

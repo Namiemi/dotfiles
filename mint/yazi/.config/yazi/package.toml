@@ -1,0 +1,12 @@
+[[plugin.deps]]
+use = "typefor56/undo"
+rev = "d77d7a9"
+hash = "c0ca41c6ee478fad1e29ca586c6f33f0"
+
+[[plugin.deps]]
+use = "KKV9/compress"
+rev = "80e5268"
+hash = "868db729374b97871bc30b96d0e9061f"
+
+[flavor]
+deps = []

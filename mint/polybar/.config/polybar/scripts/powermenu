@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""
+Drop-down power menu for the polybar power button.
+
+Polybar's own custom/menu expands its entries inline along the bar, which is
+why this exists instead: a real menu that drops out of the button.
+
+The popup handling mirrors scripts/blueman_menu.py, for the same reasons
+documented there -- polybar spawns a fresh process per click, so there is no
+GTK event to anchor to, the pointer is still grabbed while the button is
+down, and a second click must not kill the menu that is still opening.
+
+Actions go through ~/.local/bin/session-action: under XFCE that is
+xfce4-session-logout (the session manager asks open applications to close
+and saves the session first), under i3 it is i3-msg/systemctl/loginctl.
+"""
+import os
+import signal
+import subprocess
+import sys
+import time
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk
+
+LOCK = f"/tmp/polybar-powermenu-{os.getuid()}.pid"
+POPUP_DELAY_MS = 120
+SETTLE_S = 0.25
+WATCHDOG_MS = 2000
+
+BG = "#121113"
+BG_ALT = "#333333"
+FG = "#c1c1c1"
+ACCENT = "#f0a35e"
+ALERT = "#e78a53"
+
+# (glyph, label, argv). session-action picks xfce4-session-logout/xflock4
+# under XFCE and i3-msg/systemctl/loginctl under i3.
+SESSION_ACTION = os.path.expanduser("~/.local/bin/session-action")
+ENTRIES = [
+    ("\U000F033E", "Lock", [SESSION_ACTION, "lock"]),
+    ("\U000F0343", "Log Out", [SESSION_ACTION, "logout"]),
+    ("\U000F04B2", "Suspend", [SESSION_ACTION, "suspend"]),
+    ("\U000F0709", "Reboot", [SESSION_ACTION, "reboot"]),
+    ("\U000F0425", "Shut Down", [SESSION_ACTION, "shutdown"]),
+]
+
+CSS = f"""
+menu {{
+    background-color: {BG};
+    border: 1px solid {BG_ALT};
+    border-radius: 8px;
+    padding: 4px;
+}}
+menu menuitem {{
+    color: {FG};
+    font-family: "Iosevka Nerd Font";
+    font-size: 11pt;
+    padding: 7px 16px;
+    border-radius: 4px;
+}}
+menu menuitem:hover {{
+    background-color: {ACCENT};
+    color: {BG};
+}}
+menu menuitem.danger:hover {{
+    background-color: {ALERT};
+    color: {BG};
+}}
+menu separator {{
+    background-color: {BG_ALT};
+    margin: 4px 2px;
+}}
+"""
+
+
+def instance_running():
+    try:
+        with open(LOCK) as f:
+            pid = int(f.read().strip())
+    except (OSError, ValueError):
+        return False
+    if pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False  # stale pidfile
+    return True
+
+
+def cleanup():
+    try:
+        with open(LOCK) as f:
+            if int(f.read().strip()) == os.getpid():
+                os.unlink(LOCK)
+    except (OSError, ValueError):
+        pass
+
+
+def main():
+    if instance_running():
+        return 0
+    try:
+        with open(LOCK, "w") as f:
+            f.write(str(os.getpid()))
+    except OSError:
+        pass
+
+    provider = Gtk.CssProvider()
+    provider.load_from_data(CSS.encode())
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+
+    menu = Gtk.Menu()
+    chosen = {"argv": None}
+
+    for index, (glyph, label, argv) in enumerate(ENTRIES):
+        if label == "Reboot":
+            menu.append(Gtk.SeparatorMenuItem())
+        item = Gtk.MenuItem(label=f"{glyph}   {label}")
+        if label in ("Reboot", "Shut Down"):
+            item.get_style_context().add_class("danger")
+
+        def on_activate(_item, argv=argv):
+            # Run after the menu is gone, so the action does not race the
+            # grab being released.
+            chosen["argv"] = argv
+            Gtk.main_quit()
+
+        item.connect("activate", on_activate)
+        menu.append(item)
+
+    menu.show_all()
+
+    shown_at = [0.0]
+
+    def on_deactivate(_menu):
+        if time.monotonic() - shown_at[0] < SETTLE_S:
+            return
+        Gtk.main_quit()
+
+    menu.connect("deactivate", on_deactivate)
+
+    def do_popup():
+        display = Gdk.Display.get_default()
+        seat = display.get_default_seat()
+        _, px, py = seat.get_pointer().get_position()
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = px, py, 1, 1
+        shown_at[0] = time.monotonic()
+        # Hangs off the bottom-right of the click, so a button near the
+        # right edge opens leftwards instead of off-screen.
+        menu.popup_at_rect(
+            Gdk.get_default_root_window(),
+            rect,
+            Gdk.Gravity.SOUTH_EAST,
+            Gdk.Gravity.NORTH_EAST,
+            None,
+        )
+        return False
+
+    GLib.timeout_add(POPUP_DELAY_MS, do_popup)
+
+    def watchdog():
+        if not menu.get_mapped():
+            Gtk.main_quit()
+        return False
+
+    GLib.timeout_add(POPUP_DELAY_MS + WATCHDOG_MS, watchdog)
+    signal.signal(signal.SIGTERM, lambda *_a: Gtk.main_quit())
+
+    try:
+        Gtk.main()
+    finally:
+        cleanup()
+
+    if chosen["argv"]:
+        subprocess.Popen(
+            chosen["argv"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""
+Hide the bars while a fullscreen window is focused, show them again after.
+
+Fullscreen video (YouTube in a browser, a video player, a game) sets
+_NET_WM_STATE_FULLSCREEN on its window. Polybar's bars sit above it, so
+without this they clip the top and bottom of the picture.
+
+Event driven rather than polled: two xprop spies run at once, one on the
+root window for focus changes and one on the focused window for its state.
+Both are needed -- entering fullscreen does not change which window is
+focused, and focusing a different window does not change the old window's
+state.
+
+Started from launch.sh alongside the bars, and exits with them.
+"""
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+
+# dock.py checks this before re-mapping the dock, so it does not pop the
+# dock back over a fullscreen window when the app count changes.
+FLAG = f"/tmp/polybar-fullscreen-{os.getuid()}"
+BARS = ("main", "dock")
+# How often to notice that polybar is gone, in seconds.
+LIVENESS_TIMEOUT = 5.0
+# Consecutive empty checks before giving up. More than one because
+# launch.sh restarts a crashed bar, and this must not quit during the
+# second or so that takes -- its supervisor treats a clean exit as "stop".
+LIVENESS_STRIKES = 3
+
+
+def bar_pids():
+    """{bar name: pid} for the running bars."""
+    try:
+        out = subprocess.check_output(
+            ["pgrep", "-a", "-x", "polybar"], text=True, stderr=subprocess.DEVNULL
+        )
+    except subprocess.CalledProcessError:
+        return {}
+    pids = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[2] in BARS:
+            pids[parts[2]] = parts[0]
+    return pids
+
+
+def bar_cmd(pid, cmd):
+    subprocess.run(
+        ["polybar-msg", "-p", pid, "cmd", cmd],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def active_window():
+    try:
+        out = subprocess.check_output(
+            ["xprop", "-root", "_NET_ACTIVE_WINDOW"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        return None
+    m = re.search(r"0x[0-9a-fA-F]+", out)
+    if not m:
+        return None
+    wid = m.group(0)
+    return None if int(wid, 16) == 0 else wid
+
+
+def is_fullscreen(wid):
+    if not wid:
+        return False
+    try:
+        out = subprocess.check_output(
+            ["xprop", "-id", wid, "_NET_WM_STATE"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        return False
+    return "_NET_WM_STATE_FULLSCREEN" in out
+
+
+def apply_state(hidden):
+    for pid in bar_pids().values():
+        bar_cmd(pid, "hide" if hidden else "show")
+    if hidden:
+        try:
+            open(FLAG, "w").close()
+        except OSError:
+            pass
+    else:
+        try:
+            os.unlink(FLAG)
+        except OSError:
+            pass
+
+
+def spy(args):
+    return subprocess.Popen(
+        ["xprop", *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+
+
+def drain(proc):
+    """Read the pending lines so a burst of updates is one evaluation."""
+    line = proc.stdout.readline()
+    if not line:
+        return False
+    while select.select([proc.stdout], [], [], 0)[0]:
+        if not proc.stdout.readline():
+            break
+    return True
+
+
+def main():
+    state = {"hidden": False}
+
+    def restore(*_args):
+        # Never leave the bars hidden if this watcher goes away.
+        if state["hidden"]:
+            apply_state(False)
+        else:
+            try:
+                os.unlink(FLAG)
+            except OSError:
+                pass
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, restore)
+    signal.signal(signal.SIGINT, restore)
+
+    # Stale flag from a previous session.
+    try:
+        os.unlink(FLAG)
+    except OSError:
+        pass
+
+    root_spy = spy(["-root", "-spy", "_NET_ACTIVE_WINDOW"])
+    win_spy = None
+    watched = None
+
+    def evaluate():
+        nonlocal win_spy, watched
+        wid = active_window()
+        if wid != watched:
+            if win_spy:
+                win_spy.terminate()
+                win_spy = None
+            watched = wid
+            if wid:
+                win_spy = spy(["-id", wid, "-spy", "_NET_WM_STATE"])
+        hidden = is_fullscreen(wid)
+        if hidden != state["hidden"]:
+            state["hidden"] = hidden
+            apply_state(hidden)
+
+    evaluate()
+    strikes = 0
+
+    try:
+        while True:
+            streams = [root_spy.stdout]
+            if win_spy:
+                streams.append(win_spy.stdout)
+            ready, _, _ = select.select(streams, [], [], LIVENESS_TIMEOUT)
+
+            if not ready:
+                if bar_pids():
+                    strikes = 0
+                else:
+                    strikes += 1
+                    if strikes >= LIVENESS_STRIKES:
+                        break  # bars are really gone, nothing left to watch
+                continue
+            strikes = 0
+
+            for stream in ready:
+                if stream is root_spy.stdout:
+                    if not drain(root_spy):
+                        return 0  # X server went away
+                elif win_spy and stream is win_spy.stdout:
+                    if not drain(win_spy):
+                        # Window closed; next evaluate() re-targets.
+                        win_spy.terminate()
+                        win_spy = None
+                        watched = None
+            evaluate()
+    finally:
+        for proc in (root_spy, win_spy):
+            if proc:
+                proc.terminate()
+        if state["hidden"]:
+            apply_state(False)
+        else:
+            try:
+                os.unlink(FLAG)
+            except OSError:
+                pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

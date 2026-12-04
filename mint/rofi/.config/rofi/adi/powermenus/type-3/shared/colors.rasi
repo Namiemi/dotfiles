@@ -1,0 +1,3 @@
+/* Warna dari pywal (ditulis ulang wal-polybar tiap ganti wallpaper).
+ * Versi Everforest: ~/.local/share/theme-backups/everforest/rofi/ */
+@import "~/.config/rofi/adi/colors/pywal.rasi"

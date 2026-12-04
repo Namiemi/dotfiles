@@ -1,0 +1,29 @@
+[opener]
+edit = [
+	{ run = "/home/abhisava/.local/bin/nvim %s", block = true, desc = "Neovim", for = "unix" },
+]
+# Opens each file in its default desktop app (set in ~/.config/mimeapps.list):
+# .docx -> LibreOffice Writer, .xlsx/.csv -> Calc, .pptx -> Impress,
+# .pdf -> Xreader, pictures -> Ristretto, video -> Celluloid, .zip -> File Roller.
+# orphan keeps the app running after yazi quits; desnap stops it inheriting
+# yazi's snap environment.
+open = [
+	{ run = 'for f in %s; do /home/abhisava/.local/bin/desnap xdg-open "$f" & done', orphan = true, desc = "Open with default app", for = "unix" },
+]
+reveal = [
+	{ run = "/home/abhisava/.local/bin/desnap /home/abhisava/.local/bin/reveal-in-thunar %s1", orphan = true, desc = "Reveal in Thunar", for = "unix" },
+	{ run = "clear; exiftool %s1; echo 'Press enter to exit'; read _", block = true, desc = "Show EXIF", for = "unix" },
+]
+play = [
+	{ run = 'for f in %s; do /home/abhisava/.local/bin/desnap xdg-open "$f" & done', orphan = true, desc = "Play", for = "unix" },
+	{ run = "mediainfo %s1; echo 'Press enter to exit'; read _", block = true, desc = "Show media info", for = "unix" },
+]
+
+[open]
+prepend_rules = [
+	# Spreadsheets saved as text: yazi's default text rule would send these to Neovim.
+	{ mime = "text/{csv,tab-separated-values}", use = [ "open", "edit", "reveal" ] },
+	{ url = "*.{csv,tsv}", use = [ "open", "edit", "reveal" ] },
+	# Web pages: keep Neovim as default, but offer the browser in "Open with" (O).
+	{ mime = "text/html", use = [ "edit", "open", "reveal" ] },
+]

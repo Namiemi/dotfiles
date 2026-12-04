@@ -1,0 +1,70 @@
+#!/bin/sh
+# Volume control for the media keys, via PulseAudio.
+#
+# Bound to XF86AudioRaiseVolume / XF86AudioLowerVolume / XF86AudioMute in
+# xfce4-keyboard-shortcuts. xfce4-panel's pulseaudio plugin used to handle
+# these keys; with the panel gone nothing did, so they are wired here.
+#
+# Usage: volume up | down | mute
+set -u
+
+SINK="@DEFAULT_SINK@"
+STEP=5
+
+IDFILE="/tmp/polybar-volume-id-$(id -u)"
+
+notify() {
+    # Rapid key repeats must update ONE bubble, not stack a new one per
+    # press. The old x-canonical-private-synchronous hint is ignored by
+    # xfce4-notifyd (hence the pile-up), so chain by real notification ID
+    # instead: print each ID (-p) and hand it back as replacement (-r).
+    # A stale ID (daemon restarted) just falls back to a fresh bubble.
+    command -v notify-send >/dev/null 2>&1 || return 0
+    prev=""
+    [ -f "$IDFILE" ] && prev=$(cat "$IDFILE" 2>/dev/null)
+    if [ -n "$prev" ]; then
+        id=$(notify-send -t 1500 -r "$prev" ${3:+-i "$3"} \
+            -h string:x-canonical-private-synchronous:volume \
+            -h "int:value:$2" "Volume" "$1" -p 2>/dev/null) || prev=""
+    fi
+    if [ -z "$prev" ]; then
+        id=$(notify-send -t 1500 ${3:+-i "$3"} \
+            -h string:x-canonical-private-synchronous:volume \
+            -h "int:value:$2" "Volume" "$1" -p 2>/dev/null) || return 0
+    fi
+    [ -n "${id:-}" ] && printf '%s' "$id" >"$IDFILE"
+}
+
+case "${1:-}" in
+up)
+    # Unmute on volume up, and cap at 100% so the sink cannot overdrive.
+    pactl set-sink-mute "$SINK" 0
+    pactl set-sink-volume "$SINK" "+${STEP}%"
+    cur=$(pactl get-sink-volume "$SINK" | awk 'NR==1 { gsub("%","", $5); print $5; exit }')
+    [ "${cur:-0}" -gt 100 ] && pactl set-sink-volume "$SINK" 100%
+    ;;
+down)
+    pactl set-sink-volume "$SINK" "-${STEP}%"
+    ;;
+mute)
+    pactl set-sink-mute "$SINK" toggle
+    ;;
+*)
+    echo "usage: volume up|down|mute" >&2
+    exit 1
+    ;;
+esac
+
+if [ "$(pactl get-sink-mute "$SINK" | awk '{print $2}')" = "yes" ]; then
+    notify "muted" 0 audio-volume-muted
+else
+    vol=$(pactl get-sink-volume "$SINK" | awk 'NR==1 { gsub("%","", $5); print $5; exit }')
+    if [ "${vol:-0}" -ge 67 ]; then
+        icon=audio-volume-high
+    elif [ "$vol" -ge 34 ]; then
+        icon=audio-volume-medium
+    else
+        icon=audio-volume-low
+    fi
+    notify "${vol}%" "${vol:-0}" "$icon"
+fi

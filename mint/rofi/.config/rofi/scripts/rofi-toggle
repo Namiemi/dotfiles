@@ -1,0 +1,36 @@
+#!/bin/sh
+# Toggle the rofi app launcher: close it if it is open, open it if closed.
+# Used by the Super key binding and the polybar Mint-icon launcher.
+# Layout adi1090x type-1 style-6 + pywal scheme
+# (~/.config/rofi/adi/launchers/type-1/style-6.rasi, diproses dari upstream:
+# configuration block dibuang agar behavior config.rasi sendiri yang menang,
+# font diganti JetBrainsMono NFP, warna via adi/colors/pywal.rasi).
+# Speed matters on battery, so no pgrep/pkill: rofi's pid file is checked with
+# shell built-ins only. The file outlives rofi, so the pid must still be rofi.
+pidfile="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/rofi.pid"
+pid=; comm=
+[ -r "$pidfile" ] && read -r pid < "$pidfile"
+[ -n "$pid" ] && [ -r "/proc/$pid/comm" ] && read -r comm < "/proc/$pid/comm"
+if [ "$comm" = rofi ]; then
+    kill "$pid"
+else
+    # The app list comes from rofi's desktop cache instead of re-reading
+    # every .desktop file. Installing or removing an app changes one of these
+    # folders, so then the cache is dropped and rebuilt on this launch.
+    cache="$HOME/.cache/rofi-drun-desktop.cache"
+    for dir in "$HOME/.local/share/applications" /usr/share/applications \
+               /var/lib/snapd/desktop/applications /var/lib/flatpak/exports/share/applications \
+               "$HOME/.local/share/flatpak/exports/share/applications"; do
+        [ "$dir" -nt "$cache" ] && rm -f "$cache" && break
+    done
+    # Tombol mode satu glif + 4 mode ala upstream (tampilan icons di
+    # config.rasi berupa kata akan kepotong di tombol bundar 45px).
+    DRUN=$(printf '\357\200\211')
+    RUN=$(printf '\357\204\240')
+    FILES=$(printf '\357\201\273')
+    WIN=$(printf '\357\213\220')
+    exec rofi -show drun -drun-use-desktop-cache -theme "$HOME/.config/rofi/adi/launchers/type-1/style-6" \
+        -modi "drun,run,filebrowser,window" \
+        -display-drun "$DRUN Apps" -display-run "$RUN Run" \
+        -display-filebrowser "$FILES Files" -display-window "$WIN Windows"
+fi

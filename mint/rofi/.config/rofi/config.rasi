@@ -1,0 +1,65 @@
+/* rofi settings. The look lives in the theme file; this is behaviour only. */
+configuration {
+    /* Modes reachable with `rofi -show <name>`. drun is the launcher (it
+       reads .desktop files, so entries get icons and their real names), run
+       is bare executables on PATH, window switches to something already
+       open, and combi searches drun + run + window at once. */
+    modes:      "drun,run,window,combi,filebrowser,ssh,keys";
+    combi-modes: "drun,run,window";
+
+    /* Ordered-letter matching like whisker ("kl" finds Kulon), but scored
+       on the app name only: matching exec paths, categories and keywords
+       let unrelated entries outrank the app you typed. Ghost rows from
+       .desktop Actions are off too (see drun-show-actions). */
+    matching:   "fuzzy";
+    /* fzf-style ranking: prefix and contiguous matches outrank scattered
+       letters, so "obsi" puts Obsidian (not itch) on top. (Default
+       levenshtein ranking is what buried exact matches.) Note: like
+       whisker and every other launcher, rofi ranks by match quality once
+       you type -- the plain A-Z list is what you see before typing. */
+    sorting-method: "fzf";
+    sort:       true;
+    /* No usage history: recent apps otherwise float above the A-Z list,
+       so the unsearched list is never alphabetical. */
+    disable-history: true;
+    /* Super closes rofi while it is open. Needed because rofi grabs the
+       keyboard, so the XFCE Super shortcut never fires to toggle it shut;
+       rofi itself has to own the key. Opening still goes through the
+       Super binding + rofi-toggle script. The other XFCE shortcuts are
+       here for the same grab reason: pressing one with rofi open closes
+       rofi (the keypress itself is consumed, so press it once more after
+       to actually run it). */
+    kb-cancel: "Escape,Super_L,Alt+F2,Alt+F3,Super+e,Super+p,Super+r,Alt+Super+s,Super+Shift+S,Super+Shift+s";
+
+    show-icons: true;
+    icon-theme: "Dracula";
+
+    /* ssh mode and "run in terminal" open this. Adapted from wezterm to
+       the stock XFCE terminal on this machine. */
+    terminal:   "kitty";
+
+    drun-display-format:    "{name} [<span weight='light' size='small'><i>({generic})</i></span>]";
+    drun-match-fields:      "name,generic";
+    /* Right-click actions from the .desktop file (new window, private
+       window, and so on) become their own entries. Off: they double the
+       list with ghost rows ("New Window", "New Incognito Window") that
+       outrank real apps. */
+    drun-show-actions:      false;
+
+    window-format:          "{w}  {c}  {t}";
+
+    display-drun:        "apps";
+    display-run:         "run";
+    display-window:      "windows";
+    display-combi:       "all";
+    display-filebrowser: "files";
+    display-ssh:         "ssh";
+    display-keys:        "keys";
+    display-clipboard:   "clipboard";
+    display-calc:        "calc";
+}
+
+/* "wal" tracks whatever palette wal-polybar last generated (see
+   ~/.config/wal/templates/rofi-wal.rasi). Switch back to the hand-tuned
+   Darkmatter palette any time by changing this to "darkmatter". */
+@theme "wal"

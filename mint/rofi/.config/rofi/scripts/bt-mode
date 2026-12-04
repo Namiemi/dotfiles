@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+"""Mode Bluetooth untuk rofi (pil kanan di scripts/rofi-wifi-menu).
+
+Pasangan dari scripts/wifi-mode, dengan tampilan dan navigasi yang sama.
+Urutan daftar utama: perangkat yang terhubung paling atas, lalu perangkat
+yang sudah dipasangkan (yang terdeteksi dulu, urut sinyal, lalu nama), lalu
+sisa tempat diisi perangkat baru hasil scan terkuat sampai total MAX_MAIN.
+Sisanya masuk "Lainnya".
+
+Status dibaca dari BlueZ lewat satu panggilan D-Bus (GetManagedObjects via
+GLib, ~0,1 detik), jadi menu tidak pernah menunggu bluetoothctl.
+
+Scan: launcher (--bt-scan) menyalakan discovery selama DISCOVERY_SECONDS di
+latar belakang dan membuka sesi scan (satu baris status, auto-refresh tiap
+2 detik). Setelah SCAN_SECONDS sesi normal dibuka lagi, sementara discovery
+tetap berjalan sebentar supaya perangkat baru tidak langsung dibuang BlueZ
+(perangkat yang belum dipasangkan dihapus ~30 detik setelah discovery
+berhenti).
+
+Aksi yang butuh waktu (sambung, putus, pasangkan, lupakan) dijalankan di
+proses terpisah setelah menu tertutup, kabarnya lewat notifikasi.
+
+Navigasi ala yazi, sama seperti WiFi:
+  main:    kanan di perangkat terpasang -> details, kanan di "Lainnya" ->
+           menu lainnya, kanan di perangkat baru -> pasangkan (sama Enter).
+  lainnya: kanan -> sama seperti Enter, kiri -> kembali ke main.
+  details: kiri / Enter di Kembali -> kembali ke asal (main/lainnya).
+Enter di perangkat terpasang yang belum terhubung langsung menyambung;
+Enter di perangkat yang terhubung membuka details (putus lewat tombol).
+"""
+import os
+import subprocess
+import sys
+import time
+
+MAX_MAIN = 6
+LAUNCHER = os.path.expanduser("~/.config/rofi/scripts/rofi-wifi-menu")
+
+# Sesi scan (lihat rofi-wifi-menu --bt-scan).
+SCANNING = os.environ.get("BT_SCANNING") == "1"
+SCAN_SECONDS = 10
+SCAN_STATE = f"/tmp/rofi-bt-scan-{os.getuid()}"
+
+G_BT = "\uf293"
+G_KNOWN = "\uf005"
+G_OTHER = "\u2022"
+G_SCAN = "\uf002"
+G_REFRESH = "\uf021"
+G_MORE = "\uf141"
+G_BACK = "\uf060"
+G_POWER = "\uf011"
+G_SPIN = "\uf110"
+G_TYPE = "\uf02b"
+G_MAC = "\uf2db"
+G_BATTERY = "\uf240"
+G_SIGNAL = "\uf012"
+G_PAIR = "\uf0c1"
+G_TRUST = "\uf132"
+G_LINK = "\uf0c1"
+G_UNLINK = "\uf127"
+G_TRASH = "\uf1f8"
+
+ICON_LABEL = {
+    "audio-headset": "Headset",
+    "audio-headphones": "Headphone",
+    "audio-card": "Speaker / audio",
+    "input-keyboard": "Keyboard",
+    "input-mouse": "Mouse",
+    "input-gaming": "Gamepad",
+    "input-tablet": "Tablet grafis",
+    "phone": "Ponsel",
+    "computer": "Komputer",
+    "video-display": "Layar / TV",
+    "camera-video": "Kamera",
+    "camera-photo": "Kamera",
+    "printer": "Printer",
+    "network-wireless": "Perangkat jaringan",
+}
+
+# RETV rofi: 1 = Enter, 10 = kb-custom-1 (tick scan), 11 = kb-custom-2
+# (panah kanan), 12 = kb-custom-3 (panah kiri). Lihat rofi-wifi-menu.
+RETV_RIGHT = "11"
+RETV_LEFT = "12"
+
+
+def run(*args):
+    return subprocess.run(args, capture_output=True, text=True).stdout
+
+
+# --- status BlueZ ------------------------------------------------------------
+
+def bluez_objects():
+    # Bukan `busctl --json`: ia gagal tanpa pesan begitu ada perangkat hasil
+    # scan yang membawa ManufacturerData/ServiceData.
+    try:
+        from gi.repository import Gio
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+        reply = bus.call_sync("org.bluez", "/", "org.freedesktop.DBus.ObjectManager",
+                              "GetManagedObjects", None, None, 0, 3000, None)
+        return reply.unpack()[0]
+    except Exception:
+        return {}
+
+
+def prop(ifaces, iface, name, default=None):
+    v = ifaces.get(iface, {}).get(name)
+    return default if v is None else v
+
+
+def state():
+    """(adapter, perangkat). adapter None kalau tidak ada controller."""
+    objs = bluez_objects()
+    adapter = None
+    devices = []
+    for path, ifaces in sorted(objs.items()):
+        if "org.bluez.Adapter1" in ifaces and adapter is None:
+            adapter = {
+                "path": path,
+                "powered": bool(prop(ifaces, "org.bluez.Adapter1", "Powered", False)),
+                "discovering": bool(prop(ifaces, "org.bluez.Adapter1", "Discovering", False)),
+            }
+        elif "org.bluez.Device1" in ifaces:
+            d = "org.bluez.Device1"
+            name = prop(ifaces, d, "Name")
+            alias = prop(ifaces, d, "Alias") or name or ""
+            devices.append({
+                "mac": prop(ifaces, d, "Address", ""),
+                "name": alias,
+                "has_name": bool(name),
+                "icon": prop(ifaces, d, "Icon", ""),
+                "paired": bool(prop(ifaces, d, "Paired", False)),
+                "trusted": bool(prop(ifaces, d, "Trusted", False)),
+                "connected": bool(prop(ifaces, d, "Connected", False)),
+                "rssi": prop(ifaces, d, "RSSI"),
+                "battery": prop(ifaces, "org.bluez.Battery1", "Percentage"),
+            })
+    return adapter, devices
+
+
+def ordered(devices):
+    """(utama, lainnya). Perangkat baru tanpa nama dibuang (hanya MAC)."""
+    def rssi_key(d):
+        return -(d["rssi"] if d["rssi"] is not None else -999)
+    connected = sorted((d for d in devices if d["connected"]), key=lambda d: d["name"].lower())
+    paired = sorted((d for d in devices if d["paired"] and not d["connected"]),
+                    key=lambda d: (d["rssi"] is None, rssi_key(d), d["name"].lower()))
+    new = sorted((d for d in devices if not d["paired"] and not d["connected"] and d["has_name"]),
+                 key=rssi_key)
+    full = connected + paired + new
+    return full[:MAX_MAIN], full[MAX_MAIN:]
+
+
+def find(mac):
+    _, devices = state()
+    for d in devices:
+        if d["mac"] == mac:
+            return d
+    return None
+
+
+# --- keluaran rofi -----------------------------------------------------------
+
+def opt(key, value):
+    sys.stdout.write(f"\0{key}\x1f{value}\n")
+
+
+def row(text, info):
+    sys.stdout.write(f"{text}\0info\x1f{info}\n")
+
+
+def nonsel(text):
+    """Baris informasi yang tidak bisa dipilih (Enter tidak berbuat apa-apa)."""
+    sys.stdout.write(f"{text}\0nonselectable\x1ftrue\n")
+
+
+def view_opts(view, tick):
+    """Sama seperti wifi-mode: use-hot-keys selalu aktif supaya panah
+    kanan/kiri dan tick scan diteruskan ke script."""
+    opt("no-custom", "true")
+    opt("data", view)
+    opt("use-hot-keys", "true")
+    if tick:
+        opt("keep-selection", "true")
+
+
+def dev_row(d):
+    glyph = G_BT if d["connected"] else (G_KNOWN if d["paired"] else G_OTHER)
+    text = f"{glyph}  {d['name']}"
+    if d["connected"] and d["battery"] is not None:
+        text += f"  ({d['battery']}%)"
+    row(text, "dev:" + d["mac"])
+
+
+def scan_elapsed():
+    try:
+        with open(SCAN_STATE) as f:
+            return time.time() - int(f.read().strip())
+    except (OSError, ValueError):
+        return float("inf")
+
+
+def show_scanning(tick):
+    """Tampilan sesi scan, seperti sesi scan WiFi: satu baris status."""
+    view_opts("scan", tick)
+    _, devices = state()
+    found = sum(1 for d in devices if not d["paired"] and d["has_name"])
+    dots = "." * (int(scan_elapsed() / 2) % 3 + 1)
+    nonsel(f"{G_SPIN}  Memindai perangkat{dots}  ({found} ditemukan)")
+
+
+def show_off(adapter):
+    if adapter is None:
+        opt("message", "Adapter Bluetooth tidak ditemukan")
+        nonsel(f"{G_BT}  Tidak ada controller Bluetooth")
+        return
+    opt("message", "Bluetooth mati")
+    row(f"{G_POWER}  Nyalakan Bluetooth", "act:on")
+
+
+def show_main(message=None, tick=False):
+    if SCANNING:
+        show_scanning(tick)
+        return
+    view_opts("main", tick)
+    adapter, devices = state()
+    if adapter is None or not adapter["powered"]:
+        show_off(adapter)
+        return
+    main, more = ordered(devices)
+    if message:
+        opt("message", message)
+    elif adapter["discovering"]:
+        opt("message", "Pemindaian masih berjalan, Refresh untuk memperbarui")
+    for i, d in enumerate(main):
+        if d["connected"]:
+            opt("active", str(i + 2))  # +2: baris Scan dan Refresh
+    row(f"{G_SCAN}  Scan", "act:scan")
+    row(f"{G_REFRESH}  Refresh", "act:refresh")
+    for d in main:
+        dev_row(d)
+    if more:
+        row(f"{G_MORE}  Lainnya ({len(more)})", "act:more")
+    row(f"{G_POWER}  Matikan Bluetooth", "act:off")
+
+
+def show_more(tick=False):
+    if SCANNING:
+        show_scanning(tick)
+        return
+    view_opts("more", tick)
+    _, devices = state()
+    _, more = ordered(devices)
+    row(f"{G_BACK}  Kembali", "act:back")
+    for d in more:
+        dev_row(d)
+
+
+def yes_no(v):
+    return "Ya" if v else "Tidak"
+
+
+def show_details(d, parent="main"):
+    """Panel details perangkat terpasang (terhubung atau tidak)."""
+    fields = [
+        (G_BT, "Nama", d["name"]),
+        (G_MAC, "Alamat MAC", d["mac"]),
+        (G_TYPE, "Jenis", ICON_LABEL.get(d["icon"], d["icon"] or "")),
+        (G_BATTERY, "Baterai", f"{d['battery']}%" if d["battery"] is not None else ""),
+        (G_SIGNAL, "Sinyal", f"{d['rssi']} dBm" if d["rssi"] is not None else ""),
+        (G_PAIR, "Status", "Terhubung" if d["connected"] else "Tidak terhubung"),
+        (G_TRUST, "Dipercaya", yes_no(d["trusted"])),
+    ]
+    opt("no-custom", "true")
+    opt("data", f"details:{parent}:{d['mac']}")
+    opt("use-hot-keys", "true")
+    # Kursor dipaksa ke Kembali (baris 0), seperti details WiFi: Enter yang
+    # tak sengaja tidak memutus atau melupakan perangkat.
+    opt("keep-selection", "true")
+    opt("new-selection", "0")
+    row(f"{G_BACK}  Kembali", "act:back")
+    for glyph, label, value in fields:
+        nonsel(f"{glyph}  {label:<13}{value or '-'}")
+    if d["connected"]:
+        row(f"{G_UNLINK}  Putuskan", "disc:" + d["mac"])
+    else:
+        row(f"{G_LINK}  Sambungkan", "conn:" + d["mac"])
+    row(f"{G_TRASH}  Lupakan perangkat", "forget:" + d["mac"])
+
+
+# --- aksi di latar belakang --------------------------------------------------
+
+def background(argv):
+    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def after_rofi(shell_code, *args):
+    """Jalankan shell_code setelah rofi tertutup."""
+    wait = 'i=0; while pgrep -x rofi >/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; '
+    background(["sh", "-c", wait + shell_code, "sh", *args])
+
+
+# $1 = MAC, $2 = nama. bluetoothctl non-interaktif tidak selalu memberi exit
+# code yang benar, jadi keberhasilan dibaca dari keluarannya.
+SH_CONNECT = (
+    'notify-send "Bluetooth" "Menyambung ke $2..."; '
+    'if timeout 25 bluetoothctl connect "$1" 2>&1 | grep -q "Connection successful"; '
+    'then notify-send "Bluetooth" "Terhubung ke $2"; '
+    'else notify-send "Bluetooth" "Gagal menyambung ke $2"; fi'
+)
+SH_DISCONNECT = (
+    'if timeout 15 bluetoothctl disconnect "$1" 2>&1 | grep -q "Successful disconnected"; '
+    'then notify-send "Bluetooth" "Terputus dari $2"; '
+    'else notify-send "Bluetooth" "Gagal memutus $2"; fi'
+)
+# Perangkat baru: pasangkan, percayai (supaya bisa menyambung sendiri lain
+# kali), lalu sambungkan. Konfirmasi PIN, kalau diminta perangkat, muncul
+# dari agent blueman-applet.
+SH_PAIR = (
+    'notify-send "Bluetooth" "Memasangkan $2..."; '
+    'out=$(timeout 40 bluetoothctl pair "$1" 2>&1); '
+    'if printf "%s" "$out" | grep -q -e "Pairing successful" -e "AlreadyExists"; then '
+    '  bluetoothctl trust "$1" >/dev/null 2>&1; ' + SH_CONNECT + '; '
+    'else notify-send "Bluetooth" "Gagal memasangkan $2"; fi'
+)
+SH_FORGET = (
+    'if bluetoothctl remove "$1" 2>&1 | grep -q "Device has been removed"; '
+    'then notify-send "Bluetooth" "$2 dilupakan"; '
+    'else notify-send "Bluetooth" "Gagal melupakan $2"; fi'
+)
+
+
+def relaunch(*args):
+    """Tutup rofi ini (pemanggil tidak mengeluarkan baris) lalu buka ulang."""
+    after_rofi('exec "$@"', LAUNCHER, *args)
+
+
+def power(on):
+    if on:
+        subprocess.run(["rfkill", "unblock", "bluetooth"], capture_output=True)
+        # Setelah unblock, controller butuh sesaat sebelum mau dinyalakan.
+        for _ in range(10):
+            if "succeeded" in run("bluetoothctl", "power", "on"):
+                return True
+            time.sleep(0.3)
+        return False
+    run("bluetoothctl", "power", "off")
+    return True
+
+
+def current_view():
+    """(view, parent, mac) dari ROFI_DATA. view: main/more/details."""
+    data = os.environ.get("ROFI_DATA", "") or "main"
+    if data.startswith("details"):
+        parts = data.split(":", 2)
+        parent = parts[1] if len(parts) > 1 and parts[1] in ("main", "more") else "main"
+        mac = parts[2] if len(parts) > 2 else ""
+        return "details", parent, mac
+    if data == "more":
+        return "more", "main", ""
+    return "main", "main", ""
+
+
+def back_to(parent):
+    if parent == "more":
+        show_more()
+    else:
+        show_main()
+
+
+def lookup(info, prefix):
+    d = find(info[len(prefix):])
+    if d is None:
+        show_main("Perangkat itu sudah tidak terlihat. Coba Scan.")
+    return d
+
+
+def enter_selected(info, view, parent):
+    """Aksi Enter (RETV 1) sesuai tampilan asal."""
+    home = parent if view == "details" else "main"
+    if info == "act:scan":
+        if SCANNING:
+            show_main()
+        else:
+            relaunch("--bt-scan")
+    elif info == "act:back":
+        back_to(home)
+    elif info == "act:refresh":
+        show_main()
+    elif info == "act:more":
+        show_more()
+    elif info == "act:on":
+        if power(True):
+            show_main()
+        else:
+            show_main("Gagal menyalakan Bluetooth")
+    elif info == "act:off":
+        power(False)
+        show_main()
+    elif info.startswith("dev:"):
+        d = lookup(info, "dev:")
+        if d is None:
+            return
+        if d["connected"]:
+            show_details(d, parent=view)
+        elif d["paired"]:
+            after_rofi(SH_CONNECT, d["mac"], d["name"])
+        else:
+            after_rofi(SH_PAIR, d["mac"], d["name"])
+    elif info.startswith("conn:"):
+        d = lookup(info, "conn:")
+        if d is not None:
+            after_rofi(SH_CONNECT, d["mac"], d["name"])
+    elif info.startswith("disc:"):
+        d = lookup(info, "disc:")
+        if d is not None and d["connected"]:
+            after_rofi(SH_DISCONNECT, d["mac"], d["name"])
+        elif d is not None:
+            back_to(home)
+    elif info.startswith("forget:"):
+        d = lookup(info, "forget:")
+        if d is not None:
+            after_rofi(SH_FORGET, d["mac"], d["name"])
+    else:
+        back_to(home)
+
+
+def go_right(info, view, parent, mac):
+    """Panah kanan = masuk (ala yazi)."""
+    if view == "details":
+        # Sudah paling dalam: tahan di sini, jangan jalankan aksi apa pun.
+        d = find(mac)
+        if d is not None and (d["paired"] or d["connected"]):
+            show_details(d, parent=parent)
+        else:
+            back_to(parent)
+        return
+    if not info:
+        show_main()
+        return
+    if view == "more" and info == "act:back":
+        show_more()  # kanan di Kembali: tetap di sini
+        return
+    if info.startswith("dev:"):
+        d = find(info[4:])
+        if d is not None and d["paired"]:
+            show_details(d, parent=view)  # terpasang: masuk ke details
+            return
+    if info in ("act:off", "act:scan"):
+        back_to(view)  # aksi besar hanya lewat Enter
+        return
+    enter_selected(info, view, parent)
+
+
+def go_left(view, parent):
+    """Panah kiri = kembali ke atas."""
+    if view == "details":
+        back_to(parent)
+    else:
+        show_main()
+
+
+def main():
+    retv = os.environ.get("ROFI_RETV", "0")
+    info = os.environ.get("ROFI_INFO", "")
+    view, parent, mac = current_view()
+    if retv == "10":
+        # Tick auto-refresh: baris yang disorot sengaja diabaikan.
+        if SCANNING and scan_elapsed() >= SCAN_SECONDS:
+            relaunch("--bt")
+            return
+        if view == "more":
+            show_more(tick=True)
+        elif view == "details":
+            d = find(mac)
+            if d is not None:
+                show_details(d, parent=parent)
+            else:
+                back_to(parent)
+        else:
+            show_main(tick=True)
+        return
+    if retv == RETV_RIGHT:
+        go_right(info, view, parent, mac)
+        return
+    if retv == RETV_LEFT:
+        go_left(view, parent)
+        return
+    if retv != "1" or not info:
+        show_main()
+        return
+    enter_selected(info, view, parent)
+
+
+if __name__ == "__main__":
+    main()

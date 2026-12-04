@@ -1,0 +1,110 @@
+/* wal-picker (~/.local/bin/wal-picker): 3-column grid of wallpaper
+ * thumbnails / theme swatches. Colors follow pywal through the same file
+ * the other adi menus use. */
+@import "~/.config/rofi/adi/colors/pywal.rasi"
+
+* {
+    font:             "JetBrainsMono Nerd Font Propo 11";
+    background-color: transparent;
+    text-color:       @foreground;
+}
+
+window {
+    width:            1000px;
+    location:         center;
+    anchor:           center;
+    border:           2px solid;
+    border-color:     @selected;
+    border-radius:    14px;
+    background-color: @background;
+    padding:          18px;
+}
+
+mainbox {
+    spacing:  14px;
+    children: [ "inputbar", "mode-switcher", "message", "listview" ];
+}
+
+inputbar {
+    padding:          10px 14px;
+    border-radius:    10px;
+    background-color: @background-alt;
+    children:         [ "textbox-prompt-colon", "entry" ];
+}
+textbox-prompt-colon {
+    str:          "";
+    margin:       0 10px 0 0;
+    text-color:   @selected;
+}
+entry {
+    placeholder:       "Cari…";
+    placeholder-color: @foreground;
+    cursor:            text;
+}
+
+mode-switcher { spacing: 10px; }
+button {
+    padding:          10px;
+    border-radius:    10px;
+    background-color: @background-alt;
+    cursor:           pointer;
+}
+button selected {
+    background-color: @selected;
+    text-color:       @background;
+}
+
+message {
+    padding:          8px 14px;
+    border-radius:    10px;
+    background-color: @background-alt;
+}
+textbox { horizontal-align: 0.5; }
+
+listview {
+    columns:      3;
+    lines:        2;
+    spacing:      12px;
+    cycle:        true;
+    dynamic:      false;
+    scrollbar:    true;
+    fixed-height: true;
+    fixed-columns: true;
+    flow:          horizontal;
+}
+
+element {
+    orientation:   vertical;
+    padding:       8px;
+    spacing:       6px;
+    border-radius: 12px;
+    cursor:        pointer;
+}
+element normal.normal, element alternate.normal {
+    background-color: transparent;
+}
+element normal.active, element alternate.active {
+    background-color: @background-alt;
+    text-color:       @selected;
+}
+element selected.normal, element selected.active {
+    background-color: @selected;
+    text-color:       @background;
+}
+element-icon {
+    size:   270px;
+    cursor: inherit;
+}
+element-text {
+    horizontal-align: 0.5;
+    cursor:           inherit;
+    text-color:       inherit;
+}
+
+scrollbar {
+    handle-width:     6px;
+    handle-color:     @selected;
+    background-color: @background-alt;
+    border-radius:    3px;
+    margin:           0 0 0 6px;
+}

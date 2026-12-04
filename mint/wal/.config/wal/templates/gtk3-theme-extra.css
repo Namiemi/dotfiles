@@ -1,0 +1,38 @@
+
+/* ---- pywal additions, appended by wal-gtk from
+ * ~/.config/wal/templates/gtk3-theme-extra.css. Kept in the theme (not
+ * ~/.config/gtk-3.0/gtk.css) so running apps pick them up live. ---- */
+
+/* Thunar's icon view gets the dark selected-text color but no fill behind
+ * it, so selected file names vanish. Give it the accent fill. */
+.thunar .view:selected,
+.thunar .view:selected:focus,
+.thunar iconview:selected,
+.thunar iconview:selected:focus,
+.thunar flowboxchild:selected {{
+  background-color: {color4};
+  background-image: none;
+  color: {background};
+  outline-color: transparent;
+}}
+.thunar .view:selected:backdrop,
+.thunar iconview:selected:backdrop {{
+  background-color: rgba({color4.rgb}, 0.6);
+  color: {background};
+}}
+
+/* Notebook tabs: the generated theme fills unselected tabs lighter than the
+ * selected one, so the selected tab looked sunken. Make unselected tabs flat
+ * and the selected tab lighter, with an accent edge on its outer side. */
+notebook > header > tabs > tab {{
+  background-color: {background};
+}}
+notebook > header > tabs > tab:checked,
+notebook > header > tabs > tab:checked:hover {{
+  background-color: {background.lighten(14)};
+  color: {foreground};
+}}
+notebook > header.top > tabs > tab:checked {{ border-top-color: {color4}; }}
+notebook > header.bottom > tabs > tab:checked {{ border-bottom-color: {color4}; }}
+notebook > header.left > tabs > tab:checked {{ border-left-color: {color4}; }}
+notebook > header.right > tabs > tab:checked {{ border-right-color: {color4}; }}
